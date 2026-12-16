@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python3 baseline.py
+      - run: bash toolchain.sh
       - uses: actions/upload-artifact@v4
         with:
           name: p0-test-reports
