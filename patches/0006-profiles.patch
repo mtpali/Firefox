@@ -1,0 +1,120 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index 187fe3a..fbb5a07 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -31,6 +31,8 @@ if (gradle.mozconfig.substs.MOZILLA_OFFICIAL && !project.hasProperty('android-li
+ 
+ apply from: 'benchmark.gradle'
+ 
++// Use separate Android application sandboxes for the two experimental slots.
++def secondBlackProfile = project.hasProperty("blackSecondProfile")
+ def isAppBundle = gradle.startParameter.taskNames.any { it.toLowerCase().contains("bundle") }
+ 
+ android {
+@@ -68,10 +70,11 @@ android {
+         // This should be the base URL used to call the AMO API.
+         buildConfigField "String", "AMO_SERVER_URL", "\"https://services.addons.mozilla.org\""
+ 
+-        def deepLinkSchemeValue = "firefoxblack-dev"
++        def deepLinkSchemeValue = secondBlackProfile ? "firefoxblack-second" : "firefoxblack-dev"
+         buildConfigField "String", "DEEP_LINK_SCHEME", "\"$deepLinkSchemeValue\""
+ 
+         manifestPlaceholders = [
++                "blackLabel": "@string/app_name",
+                 "deepLinkScheme": deepLinkSchemeValue
+         ]
+ 
+@@ -111,7 +114,8 @@ android {
+         debug {
+             shrinkResources = false
+             minifyEnabled = false
+-            applicationIdSuffix ".debug"
++            applicationIdSuffix = secondBlackProfile ? ".second.debug" : ".debug"
++            manifestPlaceholders["blackLabel"] = secondBlackProfile ? "Firefox Black 2" : "@string/app_name"
+             resValue "bool", "IS_DEBUG", "true"
+             pseudoLocalesEnabled = false
+         }
+diff --git a/mobile/android/fenix/app/src/main/AndroidManifest.xml b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+index 208f905..75029f8 100644
+--- a/mobile/android/fenix/app/src/main/AndroidManifest.xml
++++ b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+@@ -6,6 +6,11 @@
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:tools="http://schemas.android.com/tools">
+ 
++    <queries>
++        <package android:name="com.firefoxblack.browser.debug" />
++        <package android:name="com.firefoxblack.browser.second.debug" />
++    </queries>
++
+     <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+ 
+@@ -75,7 +80,7 @@
+         android:dataExtractionRules="@xml/data_extraction_rules"
+         android:fullBackupContent="false"
+         android:icon="@mipmap/black_launcher"
+-        android:label="@string/app_name"
++        android:label="${blackLabel}"
+         android:roundIcon="@mipmap/black_launcher"
+         android:supportsRtl="true"
+         android:theme="@style/NormalTheme"
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+index cc1c429..d8466d7 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+@@ -45,6 +45,28 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             group.addPreference(row)
+             return row
+         }
++        val first = "com.firefoxblack.browser.debug"
++        val second = "com.firefoxblack.browser.second.debug"
++        if (context.packageName == first || context.packageName == second) {
++            val primary = context.packageName == first
++            val target = if (primary) second else first
++            val title = if (primary) R.string.black_second else R.string.black_first
++            option(title) {
++                val pm = context.packageManager
++                val intent = pm.getLaunchIntentForPackage(target)
++                if (intent != null && intent.component?.packageName == target &&
++                    pm.checkSignatures(context.packageName, target) == android.content.pm.PackageManager.SIGNATURE_MATCH
++                ) {
++                    try {
++                        host.startActivity(intent)
++                    } catch (_: android.content.ActivityNotFoundException) {
++                        message(R.string.black_install)
++                    }
++                } else {
++                    message(R.string.black_install)
++                }
++            }.setSummary(R.string.black_separate)
++        }
+         val agent = option(R.string.black_agent) { chooseAgent() }
+         agent.setSummary(R.string.black_agent_note)
+         val privacy = SwitchPreferenceCompat(context)
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index 4a1cb33..4a6d0d6 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -15,4 +15,8 @@
+     <string name="black_failed">انتقال انجام نشد. رمز، فایل و میانبرهای سنجاق‌شده را بررسی کنید.</string>
+     <string name="black_added">میانبرهای اضافه‌شده: %1$d</string>
+     <string name="black_saved">میانبرهای ذخیره‌شده: %1$d</string>
++    <string name="black_first">باز کردن پروفایل ۱</string>
++    <string name="black_second">باز کردن پروفایل ۲</string>
++    <string name="black_separate">نصب و فضای ذخیره‌سازی جداگانه. برای استقلال داده‌ها حساب‌های همگام‌سازی جدا انتخاب کنید.</string>
++    <string name="black_install">هر دو بسته بلک را با امضای یکسان نصب کنید.</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index 53c9f0f..574f083 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -15,4 +15,8 @@
+     <string name="black_failed">Could not transfer shortcuts. Check the password, file, and pinned links.</string>
+     <string name="black_added">Shortcuts added: %1$d</string>
+     <string name="black_saved">Shortcuts saved: %1$d</string>
++    <string name="black_first">Open profile 1</string>
++    <string name="black_second">Open profile 2</string>
++    <string name="black_separate">Separate installation and storage. Use different Sync accounts for independent data.</string>
++    <string name="black_install">Install both Black packages signed with the same certificate.</string>
+ </resources>
