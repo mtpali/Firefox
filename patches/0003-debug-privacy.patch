@@ -1,0 +1,81 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index eb988b8..23aed80 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -654,7 +654,6 @@ dependencies {
+ 
+     debugImplementation libs.androidx.compose.ui.tooling
+     debugImplementation libs.androidx.glance.appwidget.preview
+-    debugImplementation libs.leakcanary
+ 
+     // Declares androidx.activity.ComponentActivity in the app under test, which the host-less
+     // Compose rules launch. Only added when building a non-debug variant for UI tests, so that
+diff --git a/mobile/android/fenix/app/src/debug/java/org/mozilla/fenix/LeakCanarySetup.kt b/mobile/android/fenix/app/src/debug/java/org/mozilla/fenix/LeakCanarySetup.kt
+index 9c9b9e6..f76574b 100644
+--- a/mobile/android/fenix/app/src/debug/java/org/mozilla/fenix/LeakCanarySetup.kt
++++ b/mobile/android/fenix/app/src/debug/java/org/mozilla/fenix/LeakCanarySetup.kt
+@@ -5,56 +5,21 @@
+ package org.mozilla.fenix
+ 
+ import android.app.Application
+-import android.os.StrictMode
+-import androidx.preference.PreferenceManager
+-import leakcanary.AppWatcher
+-import leakcanary.LeakCanary
+-import mozilla.components.support.base.log.logger.Logger
+ import org.mozilla.fenix.components.Components
+-import org.mozilla.fenix.ext.getPreferenceKey
+ 
+-/** Debug implementation for activating LeakCanary. */
++/**
++ * Black debug (no-op) implementation for LeakCanary.
++ *
++ */
+ object LeakCanarySetup : LeakCanarySetupInterface {
+-    private val logger = Logger("LeakCanarySetup")
+ 
+-    /**
+-     * Setup LeakCanary for use.
+-     *
+-     * @param application The application to enable LeakCanary on.
+-     * @param components Components needed to register LeakCanary on.
+-     */
++    /** LeakCanary is disabled by default in Black. */
+     override fun setup(application: Application, components: Components) {
+-        logger.info("LeakCanary is setting up.")
+-        if (!AppWatcher.isInstalled) {
+-            AppWatcher.manualInstall(
+-                application = application,
+-                watchersToInstall = AppWatcher.appDefaultWatchers(application),
+-            )
+-        }
+-
+-        val isEnabled =
+-            components.strictMode.allowViolation(StrictMode::allowThreadDiskReads) {
+-                PreferenceManager.getDefaultSharedPreferences(application)
+-                    .getBoolean(
+-                        application.getPreferenceKey(R.string.pref_key_leakcanary),
+-                        BuildConfig.LEAKCANARY,
+-                    )
+-            }
+-
+-        updateState(isEnabled, components)
++        // no-op
+     }
+ 
+-    /**
+-     * Update the state of LeakCanary.
+-     *
+-     * @param isEnabled Whether or not to show the launcher icon for LeakCanary.
+-     * @param components Components needed to register LeakCanary on.
+-     */
++    /** LeakCanary is disabled by default in Black. */
+     override fun updateState(isEnabled: Boolean, components: Components) {
+-        logger.info("LeakCanary is updating state.")
+-        LeakCanary.showLeakDisplayActivityLauncherIcon(isEnabled)
+-        components.strictMode.allowViolation(StrictMode::allowThreadDiskReads) {
+-            LeakCanary.config = LeakCanary.config.copy(dumpHeap = isEnabled)
+-        }
++        // no-op.
+     }
+ }
