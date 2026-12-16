@@ -1,0 +1,39 @@
+name: Verify P0
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Run Fenix build on a provisioned ephemeral Linux runner
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest -v
+  android:
+    if: github.event_name == 'workflow_dispatch' && inputs.baseline && github.ref == 'refs/heads/main'
+    needs: checks
+    runs-on: [self-hosted, linux, x64, fenix-p0]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 baseline.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p0-test-reports
+          path: |
+            mozilla/obj-android/gradle/build/mobile/android/fenix/app/reports/tests/
+            mozilla/obj-android/gradle/build/mobile/android/fenix/app/reports/lint-results-*.xml
+          if-no-files-found: error
+          retention-days: 3
