@@ -30,3 +30,9 @@ bash toolchain.sh
 گردش‌کار Verify P0 برای آزمون‌های پایتون است. ساخت اندروید با گزینهٔ baseline روی runner یک‌بارمصرف با برچسب fenix-p0 اجرا می‌شود. از runner مشترک دارای داده یا کلید خصوصی استفاده نکنید. فقط گزارش آزمون و lint برای بارگذاری تعریف شده است. APK محلی در mozilla/obj-android/gradle/build/mobile/android/fenix/app/outputs/apk/debug بررسی می‌شود.
 
 [طرح جداسازی پروفایل](docs/ARCHITECTURE.md)
+
+## نسخهٔ آزمایشی Black
+
+برای ساخت در پوشهٔ تازه از `bash toolchain.sh --black` استفاده کنید. این گزینه سه وصلهٔ مرتب در patches را پس از بررسی با git apply اعمال می‌کند. برای بررسی فایل ساخته‌شده از `python3 verify_black.py path/to/app.apk` با ANDROID_HOME تنظیم‌شده استفاده کنید. ABI مجاز برای APK فقط arm64-v8a است.
+
+[نتایج واقعی P0 و P1 و محدودیت‌ها](HANDOFF.md)
