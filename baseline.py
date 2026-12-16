@@ -54,12 +54,23 @@ def verify_arm64(apk):
         raise ValueError('Missing Gecko engine')
 
 
-def build(tree):
+def apply_black(tree):
+    patches = sorted((ROOT / 'patches').glob('*.patch'))
+    if not patches:
+        raise RuntimeError('Black patch queue missing')
+    for patch in patches:
+        subprocess.run(['git', 'apply', '--check', patch], cwd=tree, check=True)
+        subprocess.run(['git', 'apply', patch], cwd=tree, check=True)
+
+
+def build(tree, black=False):
     env = dict(os.environ, MOZCONFIG=str(ROOT / 'mozconfig'))
     def mach(*args):
         subprocess.run(['./mach', *args], cwd=tree, env=env, check=True)
     # The Mozilla artifact installer requires a VCS checkout, even for a local zip.
     subprocess.run(['git', 'init', '-q'], cwd=tree, check=True)
+    if black:
+        apply_black(tree)
     engine = tree.parent / 'target.maven.zip'
     if not engine.exists():
         subprocess.run(['curl', '-fsSL', '--retry', '3',
@@ -75,13 +86,16 @@ def build(tree):
     mach('artifact', 'install', str(engine))
     mach('build', '-j2')
     # Fenix 162 uses this property to limit the ABI split to arm64-v8a.
-    mach('gradle', 'fenix:assembleDebug', '-PbenchmarkTest')
+    mach('gradle', 'fenix:assembleDebug', *([] if black else ['-PbenchmarkTest']))
     out = tree / 'obj-android/gradle/build/mobile/android/fenix/app/outputs/apk/debug'
     apks = sorted(out.rglob('*.apk'))
     if not apks:
         raise RuntimeError('No Fenix debug APK')
     tools = Path(env['ANDROID_HOME']) / 'build-tools/37.0.0'
     for apk in apks:
+        if black:
+            from verify_black import inspect
+            inspect(apk)
         verify_arm64(apk)
         subprocess.run([tools / 'apksigner', 'verify', apk], check=True)
         info = subprocess.check_output([tools / 'aapt2', 'dump', 'badging', apk], text=True)
@@ -93,8 +107,9 @@ def build(tree):
 if __name__ == '__main__':
     args = argparse.ArgumentParser()
     args.add_argument('--prepare-only', action='store_true')
+    args.add_argument('--black', action='store_true')
     options = args.parse_args()
     dest = Path.cwd() / 'mozilla'
     prepare(Path.cwd() / f'firefox-{VERSION}.tar.xz', dest)
     if not options.prepare_only:
-        build(dest)
+        build(dest, options.black)
