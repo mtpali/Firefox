@@ -1,5 +1,7 @@
 # Firefox Black — P0
 
+[نسخهٔ آزمایشی دوم، تنظیمات جدید و نصب پروفایل دوم](BLACK-2.md)
+
 این مخزن لایهٔ ساخت مستقل Fenix است. نسخهٔ مرجع هنوز در مرحلهٔ آزمون ساخت است. هیچ APK عمومی یا ادعای تأیید موزیلا وجود ندارد.
 
 ## مبنا
@@ -33,6 +35,6 @@ bash toolchain.sh
 
 ## نسخهٔ آزمایشی Black
 
-برای ساخت در پوشهٔ تازه از `bash toolchain.sh --black` استفاده کنید. این گزینه سه وصلهٔ مرتب در patches را پس از بررسی با git apply اعمال می‌کند. برای بررسی فایل ساخته‌شده از `python3 verify_black.py path/to/app.apk` با ANDROID_HOME تنظیم‌شده استفاده کنید. ABI مجاز برای APK فقط arm64-v8a است.
+برای ساخت در پوشهٔ تازه از `bash toolchain.sh --black` استفاده کنید. این گزینه شش وصلهٔ مرتب در patches را پس از بررسی با git apply اعمال می‌کند. برای بررسی فایل ساخته‌شده از `python3 verify_black.py path/to/app.apk` با ANDROID_HOME تنظیم‌شده استفاده کنید. ABI مجاز برای APK فقط arm64-v8a است.
 
 [نتایج واقعی P0 و P1 و محدودیت‌ها](HANDOFF.md)
