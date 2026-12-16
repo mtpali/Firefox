@@ -47,7 +47,21 @@ def build(tree):
     env = dict(os.environ, MOZCONFIG=str(ROOT / 'mozconfig'))
     def mach(*args):
         subprocess.run(['./mach', *args], cwd=tree, env=env, check=True)
+    # The Mozilla artifact installer requires a VCS checkout, even for a local zip.
+    subprocess.run(['git', 'init', '-q'], cwd=tree, check=True)
+    engine = tree.parent / 'target.maven.zip'
+    if not engine.exists():
+        subprocess.run(['curl', '-fsSL', '--retry', '3',
+                        'https://firefox-ci-tc.services.mozilla.com/api/queue/v1/task/'
+                        'SPNVGkLVR025-klOVrWqmA/artifacts/public/build/target.maven.zip',
+                        '-o', engine], check=True)
+    with engine.open('rb') as stream:
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    if digest != 'dfe27d3f5a0deb32ff2a2fca6de015db83127ee1a0b8e4817560107d6d120d4b':
+        raise ValueError('ARM64 artifact mismatch')
+    env['MOZ_ARTIFACT_FILE'] = str(engine)
     mach('configure')
+    mach('artifact', 'install', str(engine))
     mach('gradle', 'fenix:assembleDebug')
     out = tree / 'obj-android/gradle/build/mobile/android/fenix/app/outputs/apk/debug'
     apks = sorted(out.rglob('*.apk'))
