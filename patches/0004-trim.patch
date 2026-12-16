@@ -1,0 +1,355 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index 23aed80..187fe3a 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -51,8 +51,8 @@ android {
+         applicationId "com.firefoxblack.browser"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+-        versionCode 1
+-        versionName Config.generateDebugVersionName()
++        versionCode 2
++        versionName "162.0.1-black.2"
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         testInstrumentationRunnerArguments clearPackageData: 'true'
+@@ -113,7 +113,7 @@ android {
+             minifyEnabled = false
+             applicationIdSuffix ".debug"
+             resValue "bool", "IS_DEBUG", "true"
+-            pseudoLocalesEnabled = true
++            pseudoLocalesEnabled = false
+         }
+         nightly releaseTemplate >> {
+             applicationIdSuffix ".fenix"
+@@ -177,6 +177,7 @@ android {
+     }
+ 
+     androidResources {
++        localeFilters.addAll(["en", "fa"])
+         // All JavaScript code used internally by GeckoView is packaged in a
+         // file called omni.ja. If this file is compressed in the APK,
+         // GeckoView must uncompress it before it can do anything else which
+@@ -814,22 +815,7 @@ ${f.text}"""
+ }
+ 
+ def getSupportedLocales() {
+-    // This isn't running as a task, instead the array is build when the gradle file is parsed.
+-    // https://github.com/mozilla-mobile/fenix/issues/14175
+-    def foundLocales = new StringBuilder()
+-    foundLocales.append("new String[]{")
+-
+-    fileTree("src/main/res").visit { FileVisitDetails details ->
+-        if (details.file.path.endsWith("${File.separator}strings.xml")) {
+-            def languageCode = details.file.parent.tokenize(File.separator).last().replaceAll('values-', '').replaceAll('-r', '-')
+-            languageCode = (languageCode == "values") ? "en-US" : languageCode
+-            foundLocales.append("\"").append(languageCode).append("\"").append(",")
+-        }
+-    }
+-
+-    foundLocales.append("}")
+-    def foundLocalesString = foundLocales.toString().replaceAll(',}', '}')
+-    return foundLocalesString
++    return 'new String[]{"en-US","fa"}'
+ }
+ 
+ mozilla {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt
+index 15298f0..a26116c 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt
+@@ -5,9 +5,6 @@
+ package org.mozilla.fenix.components
+ 
+ import org.mozilla.fenix.settings.ToolbarShortcutSettingsSearchProvider
+-import org.mozilla.fenix.settings.ai.AIControlsSearchProvider
+-import org.mozilla.fenix.settings.datachoices.DataChoicesSearchProvider
+-import org.mozilla.fenix.settings.labs.FirefoxLabsSettingsSearchProvider
+ import org.mozilla.fenix.settings.pagesummaries.PageSummariesSettingsSearchProvider
+ import org.mozilla.fenix.settings.search.GoogleLensSettingsSearchProvider
+ import org.mozilla.fenix.settings.settingssearch.SettingsSearchProvider
+@@ -29,10 +26,7 @@ internal fun settingsSearchProviders(
+     summarizationFeatureConfiguration: SummarizationFeatureDiscoveryConfiguration
+ ): List<SettingsSearchProvider> =
+     listOf(
+-        DataChoicesSearchProvider,
+-        AIControlsSearchProvider,
+         PageSummariesSettingsSearchProvider(summarizationFeatureConfiguration),
+-        FirefoxLabsSettingsSearchProvider(),
+         ToolbarShortcutSettingsSearchProvider,
+         GoogleLensSettingsSearchProvider,
+     )
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
+index 8e08d2f..124a2c5 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
+@@ -220,8 +220,6 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+         findPreference<Preference>(getPreferenceKey(R.string.pref_key_page_summaries))?.isVisible =
+             components.settings.shakeToSummarizeFeatureFlagEnabled
+ 
+-        findPreference<Preference>(getPreferenceKey(R.string.pref_key_ai_controls))?.isVisible =
+-            requireComponents.settings.aiControlsFeatureFlagEnabled
+ 
+         if (requireComponents.settings.accountSettingsNewUi) {
+             findPreference<PreferenceCategory>(getPreferenceKey(R.string.pref_key_account_category))
+@@ -332,10 +330,6 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+         shouldUpdateAccountUIState: Boolean,
+         settings: Settings,
+     ) {
+-        val aboutPreference = requirePreference<Preference>(R.string.pref_key_about)
+-        val appName = getString(R.string.app_name)
+-        aboutPreference.title = getString(R.string.preferences_about, appName)
+-
+         val deleteBrowsingDataPreference =
+             requirePreference<Preference>(R.string.pref_key_delete_browsing_data_on_quit_preference)
+         deleteBrowsingDataPreference.summary =
+@@ -444,10 +438,6 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+                     SettingsFragmentDirections.actionSettingsFragmentToPageSummariesSettingsFragment()
+                 }
+ 
+-                resources.getString(R.string.pref_key_ai_controls) -> {
+-                    SettingsFragmentDirections.actionSettingsFragmentToAiControlsFragment()
+-                }
+-
+                 // Privacy and security preferences
+                 resources.getString(R.string.pref_key_private_browsing) -> {
+                     SettingsFragmentDirections.actionSettingsFragmentToPrivateBrowsingFragment()
+@@ -495,10 +485,6 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+                     null
+                 }
+ 
+-                resources.getString(R.string.pref_key_data_choices) -> {
+-                    SettingsFragmentDirections.actionSettingsFragmentToDataChoicesFragment()
+-                }
+-
+                 // Advanced preferences
+                 resources.getString(R.string.pref_key_addons) -> {
+                     Addons.openAddonsInSettings.record(NoExtras())
+@@ -574,28 +560,6 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+                     SettingsFragmentDirections.actionSettingsFragmentToOpenDownloadsSettingsFragment()
+                 }
+ 
+-                resources.getString(R.string.pref_key_firefox_labs) -> {
+-                    SettingsMetrics.firefoxLabs.record()
+-                    SettingsFragmentDirections.actionSettingsFragmentToFirefoxLabsFragment()
+-                }
+-
+-                resources.getString(R.string.pref_key_sync_debug) -> {
+-                    SettingsFragmentDirections.actionSettingsFragmentToSyncDebugFragment()
+-                }
+-
+-                // About preferences
+-                resources.getString(R.string.pref_key_rate) -> {
+-                    components.playStoreReviewPromptController.tryLaunchPlayStoreReview(
+-                        requireActivity(),
+-                        ::openInNewTab,
+-                    )
+-                    null
+-                }
+-
+-                resources.getString(R.string.pref_key_about) -> {
+-                    SettingsFragmentDirections.actionSettingsFragmentToAboutFragment()
+-                }
+-
+                 // Only displayed when secret settings are enabled
+                 resources.getString(R.string.pref_key_debug_settings) -> {
+                     SettingsFragmentDirections.actionSettingsFragmentToSecretSettingsFragment()
+@@ -656,8 +620,6 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+                 showSecretDebugMenuThisSession
+             findPreference<Preference>(getPreferenceKey(R.string.pref_key_debug_settings))?.isVisible =
+                 showSecretDebugMenuThisSession
+-            findPreference<Preference>(getPreferenceKey(R.string.pref_key_sync_debug))?.isVisible =
+-                showSecretDebugMenuThisSession
+             preferenceStartProfiler?.isVisible =
+                 showSecretDebugMenuThisSession && (components.core.engine.profiler?.isProfilerActive() != null)
+         }
+diff --git a/mobile/android/fenix/app/src/main/res/values/preference_keys.xml b/mobile/android/fenix/app/src/main/res/values/preference_keys.xml
+index 9cedef1..4e1e563 100644
+--- a/mobile/android/fenix/app/src/main/res/values/preference_keys.xml
++++ b/mobile/android/fenix/app/src/main/res/values/preference_keys.xml
+@@ -16,10 +16,8 @@
+     <string name="pref_key_accessibility_font_scale" translatable="false">pref_key_accessibility_font_scale</string>
+     <string name="pref_key_accessibility_force_enable_zoom" translatable="false">pref_key_accessibility_force_enable_zoom</string>
+     <string name="pref_key_advanced" translatable="false">pref_key_advanced</string>
+-    <string name="pref_key_firefox_labs" translatable="false">pref_key_firefox_labs</string>
+     <string name="pref_key_language" translatable="false">pref_key_language</string>
+     <string name="pref_key_translation" translatable="false">pref_key_translation</string>
+-    <string name="pref_key_ai_controls" translatable="false">pref_key_ai_controls</string>
+     <string name="pref_key_import_bookmarks" translatable="false">pref_key_import_bookmarks</string>
+     <string name="pref_key_enable_ai_controls" translatable="false">pref_key_enable_ai_controls</string>
+     <string name="pref_key_enable_import_bookmarks" translatable="false">pref_key_enable_import_bookmarks</string>
+@@ -30,7 +28,6 @@
+     <string name="pref_key_ip_protection_settings" translatable="false">pref_key_ip_protection_settings</string>
+     <string name="pref_key_ip_protection_last_data_limit_notice_cycle_reset_time" translatable="false">pref_key_ip_protection_last_data_limit_notice_cycle_reset_time</string>
+     <string name="pref_key_enable_ip_protection_locations" translatable="false">pref_key_enable_ip_protection_locations</string>
+-    <string name="pref_key_data_choices" translatable="false">pref_key_data_choices</string>
+     <string name="pref_key_delete_browsing_data" translatable="false">pref_key_delete_browsing_data</string>
+     <string name="pref_key_delete_browsing_data_on_quit_preference" translatable="false">pref_key_delete_browsing_data_on_quit_preference</string>
+     <string name="pref_key_notifications" translatable="false">pref_key_notifications</string>
+@@ -55,13 +52,10 @@
+     <string name="pref_key_override_amo_user" translatable="false">pref_key_override_amo_user</string>
+     <string name="pref_key_override_amo_collection" translatable="false">pref_key_override_amo_collection</string>
+     <string name="pref_key_enable_gecko_logs" translatable="false">pref_key_enable_gecko_logs</string>
+-    <string name="pref_key_rate" translatable="false">pref_key_rate</string>
+-    <string name="pref_key_about" translatable="false">pref_key_about</string>
+     <string name="pref_key_account" translatable="false">pref_key_account</string>
+     <string name="pref_key_sign_in" translatable="false">pref_key_sign_in</string>
+     <string name="pref_key_sign_in_promo" translatable="false">pref_key_sign_in_promo</string>
+     <string name="pref_key_account_auth_error" translatable="false">pref_key_account_auth_error</string>
+-    <string name="pref_key_sync_debug" translatable="false">pref_key_sync_debug</string>
+     <string name="pref_key_override_fxa_server" translatable="false">pref_key_override_fxa_server</string>
+     <string name="pref_key_use_react_fxa" translatable="false">pref_key_use_react_fxa</string>
+     <string name="pref_key_override_sync_tokenserver" translatable="false">pref_key_override_sync_tokenserver</string>
+diff --git a/mobile/android/fenix/app/src/main/res/xml/preferences.xml b/mobile/android/fenix/app/src/main/res/xml/preferences.xml
+index b18591d..672683a 100644
+--- a/mobile/android/fenix/app/src/main/res/xml/preferences.xml
++++ b/mobile/android/fenix/app/src/main/res/xml/preferences.xml
+@@ -34,12 +34,6 @@
+             android:key="@string/pref_key_account_auth_error" />
+     </androidx.preference.PreferenceCategory>
+ 
+-    <androidx.preference.Preference
+-        app:iconSpaceReserved="false"
+-        android:key="@string/pref_key_sync_debug"
+-        android:title="@string/preferences_sync_debug"
+-        app:isPreferenceVisible="false" />
+-
+     <androidx.preference.PreferenceCategory
+         android:title="@string/preferences_category_general"
+         android:layout="@layout/preference_category_no_icon_style">
+@@ -101,12 +95,6 @@
+             app:isPreferenceVisible="false"
+             android:title="@string/preferences_page_summaries" />
+ 
+-        <androidx.preference.Preference
+-            android:key="@string/pref_key_ai_controls"
+-            app:iconSpaceReserved="false"
+-            app:isPreferenceVisible="false"
+-            android:title="@string/preferences_ai_controls" />
+-
+         <androidx.preference.Preference
+             android:key="@string/pref_key_import_bookmarks"
+             app:iconSpaceReserved="false"
+@@ -171,11 +159,6 @@
+             app:iconSpaceReserved="false"
+             android:title="@string/preferences_notifications" />
+ 
+-        <androidx.preference.Preference
+-            android:key="@string/pref_key_data_choices"
+-            app:iconSpaceReserved="false"
+-            android:title="@string/preferences_data_collection" />
+-
+     </androidx.preference.PreferenceCategory>
+ 
+     <PreferenceCategory
+@@ -213,17 +196,6 @@
+             app:iconSpaceReserved="false"
+             android:title="@string/preferences_downloads_2" />
+ 
+-        <androidx.preference.Preference
+-            android:key="@string/pref_key_firefox_labs"
+-            app:iconSpaceReserved="false"
+-            android:title="@string/firefox_labs_title" />
+-
+-        <androidx.preference.SwitchPreferenceCompat
+-            android:key="@string/pref_key_leakcanary"
+-            android:title="@string/preference_leakcanary"
+-            app:iconSpaceReserved="false"
+-            app:isPreferenceVisible="@bool/IS_DEBUG" />
+-
+         <androidx.preference.Preference
+             android:key="@string/pref_key_remote_improvements"
+             android:title="@string/preferences_remote_improvements"
+@@ -251,16 +223,6 @@
+         android:title="@string/preferences_category_about"
+         app:iconSpaceReserved="false"
+         android:layout="@layout/preference_category_no_icon_style">
+-        <androidx.preference.Preference
+-            android:key="@string/pref_key_rate"
+-            app:iconSpaceReserved="false"
+-            android:title="@string/preferences_rate" />
+-
+-        <androidx.preference.Preference
+-            android:key="@string/pref_key_about"
+-            app:iconSpaceReserved="false"
+-            android:title="@string/preferences_about" />
+-
+         <androidx.preference.Preference
+             android:key="@string/pref_key_debug_settings"
+             app:iconSpaceReserved="false"
+diff --git a/mobile/android/fenix/app/src/main/res/navigation/nav_graph.xml b/mobile/android/fenix/app/src/main/res/navigation/nav_graph.xml
+index cb3f6a4..66b6728 100644
+--- a/mobile/android/fenix/app/src/main/res/navigation/nav_graph.xml
++++ b/mobile/android/fenix/app/src/main/res/navigation/nav_graph.xml
+@@ -617,14 +617,6 @@
+             android:id="@+id/action_settingsFragment_to_settingsSearchFragment"
+             app:destination="@id/settingsSearchFragment"
+             app:popUpTo="@id/settingsFragment" />
+-        <action
+-            android:id="@+id/action_settingsFragment_to_dataChoicesFragment"
+-            app:destination="@id/dataChoicesFragment"
+-            app:enterAnim="@anim/slide_in_right"
+-            app:exitAnim="@anim/slide_out_left"
+-            app:popEnterAnim="@anim/slide_in_left"
+-            app:popExitAnim="@anim/slide_out_right"
+-            app:popUpTo="@id/settingsFragment" />
+         <action
+             android:id="@+id/action_settingsFragment_to_sitePermissionsFragment"
+             app:destination="@id/sitePermissionsFragment"
+@@ -681,13 +673,6 @@
+             app:exitAnim="@anim/slide_out_left"
+             app:popEnterAnim="@anim/slide_in_left"
+             app:popExitAnim="@anim/slide_out_right" />
+-        <action
+-            android:id="@+id/action_settingsFragment_to_aboutFragment"
+-            app:destination="@id/aboutFragment"
+-            app:enterAnim="@anim/slide_in_right"
+-            app:exitAnim="@anim/slide_out_left"
+-            app:popEnterAnim="@anim/slide_in_left"
+-            app:popExitAnim="@anim/slide_out_right" />
+         <action
+             android:id="@+id/action_settingsFragment_to_secretSettingsFragment"
+             app:destination="@id/secretSettingsPreference"
+@@ -779,14 +764,6 @@
+             app:exitAnim="@anim/slide_out_left"
+             app:popEnterAnim="@anim/slide_in_left"
+             app:popExitAnim="@anim/slide_out_right" />
+-        <action
+-            android:id="@+id/action_settingsFragment_to_aiControlsFragment"
+-            app:destination="@id/aiControlsFragment"
+-            app:enterAnim="@anim/slide_in_right"
+-            app:exitAnim="@anim/slide_out_left"
+-            app:popEnterAnim="@anim/slide_in_left"
+-            app:popExitAnim="@anim/slide_out_right"
+-            app:popUpTo="@id/settingsFragment" />
+         <action
+             android:id="@+id/action_settingsFragment_to_addonsFragment"
+             app:destination="@id/addons_management_graph"
+@@ -808,13 +785,6 @@
+             app:exitAnim="@anim/slide_out_left"
+             app:popEnterAnim="@anim/slide_in_left"
+             app:popExitAnim="@anim/slide_out_right" />
+-        <action
+-            android:id="@+id/action_settingsFragment_to_firefoxLabsFragment"
+-            app:destination="@id/firefoxLabsFragment"
+-            app:enterAnim="@anim/slide_in_right"
+-            app:exitAnim="@anim/slide_out_left"
+-            app:popEnterAnim="@anim/slide_in_left"
+-            app:popExitAnim="@anim/slide_out_right" />
+         <action
+             android:id="@+id/action_settingsFragment_to_linkSharingFragment"
+             app:destination="@id/linkSharingFragment"
+@@ -857,13 +827,6 @@
+             app:exitAnim="@anim/slide_out_left"
+             app:popEnterAnim="@anim/slide_in_left"
+             app:popExitAnim="@anim/slide_out_right" />
+-        <action
+-            android:id="@+id/action_settingsFragment_to_syncDebugFragment"
+-            app:destination="@id/syncDebugFragment"
+-            app:enterAnim="@anim/slide_in_right"
+-            app:exitAnim="@anim/slide_out_left"
+-            app:popEnterAnim="@anim/slide_in_left"
+-            app:popExitAnim="@anim/slide_out_right" />
+         <action
+             android:id="@+id/action_settingsFragment_to_dohSettingsFragment"
+             app:destination="@id/dohSettingsFragment"
