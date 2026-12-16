@@ -1,0 +1,11 @@
+/mozilla/
+/*.tar.xz
+/*.zip
+__pycache__/
+.gradle/
+*.apk
+*.aab
+*.jks
+*.keystore
+local.properties
+.env
