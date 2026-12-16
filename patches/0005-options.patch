@@ -1,0 +1,458 @@
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Core.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Core.kt
+index 6d425f1..1b4b63c 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Core.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Core.kt
+@@ -138,6 +138,7 @@ import org.mozilla.fenix.nimbus.FingerprintingProtection
+ import org.mozilla.fenix.nimbus.FxNimbus
+ import org.mozilla.fenix.perf.StrictModeManager
+ import org.mozilla.fenix.pictureinpicture.PictureInPictureActivity
++import org.mozilla.fenix.settings.BlackOptions
+ import org.mozilla.fenix.settings.advanced.getSelectedLocale
+ import org.mozilla.fenix.settings.downloads.DownloadLocationManager
+ import org.mozilla.fenix.share.DefaultSentFromFirefoxManager
+@@ -172,6 +173,7 @@ class Core(
+     val engine: Engine by lazy {
+         val defaultSettings =
+             DefaultSettings(
++                userAgentString = context.components.settings.preferences.getString(BlackOptions.UA, null),
+                 requestInterceptor = requestInterceptor,
+                 remoteDebuggingEnabled = context.components.settings.isRemoteDebuggingEnabled,
+                 testingModeEnabled = false,
+@@ -235,6 +237,11 @@ class Core(
+             FxNimbus.features.baselineFpp.value(),
+         )
+ 
++        if (context.components.settings.preferences.getBoolean(BlackOptions.FPP, false)) {
++            defaultSettings.fingerprintingProtection = true
++            defaultSettings.fingerprintingProtectionPrivateBrowsing = true
++        }
++
+         // Apply third-party cookie blocking settings if the Nimbus feature is
+         // enabled.
+         if (FxNimbus.features.thirdPartyCookieBlocking.value().enabled) {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ui/Shortcuts.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ui/Shortcuts.kt
+index 3d36960..3f2fe80 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ui/Shortcuts.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ui/Shortcuts.kt
+@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
+ import androidx.compose.foundation.layout.fillMaxHeight
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.ui.unit.dp
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.width
+ import androidx.compose.foundation.lazy.grid.GridCells
+@@ -88,7 +90,7 @@ internal fun Shortcuts(
+             ShortcutsLazyGrid(
+                 modifier = gridModifier,
+                 layout = layout,
+-                scrollable = scrollable,
++                scrollable = scrollable || rowCount > 5,
+                 rowSpacing = rowSpacing,
+                 topSites = topSites,
+                 topSiteColors = topSiteColors,
+@@ -104,6 +106,9 @@ internal fun Shortcuts(
+ 
+         if (scrollable) {
+             grid(Modifier.width(rowWidth).fillMaxHeight())
++        } else if (rowCount > 5) {
++            // A bounded viewport keeps the lazy grid from composing every pinned tile on Home.
++            grid(Modifier.width(rowWidth).heightIn(max = 440.dp))
+         } else {
+             SelfMeasuredGrid(
+                 rowCount = rowCount,
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+new file mode 100644
+index 0000000..cc1c429
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+@@ -0,0 +1,175 @@
++package org.mozilla.fenix.settings
++
++import android.content.Context
++import android.net.Uri
++import android.text.InputFilter
++import android.text.InputType
++import android.widget.EditText
++import android.widget.Toast
++import androidx.activity.result.contract.ActivityResultContracts
++import androidx.lifecycle.lifecycleScope
++import androidx.preference.Preference
++import androidx.preference.PreferenceCategory
++import androidx.preference.PreferenceFragmentCompat
++import androidx.preference.SwitchPreferenceCompat
++import com.google.android.material.dialog.MaterialAlertDialogBuilder
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++import mozilla.components.feature.top.sites.TopSite
++import org.mozilla.fenix.R
++import org.mozilla.fenix.ext.components
++
++internal class BlackOptions(private val host: PreferenceFragmentCompat) {
++    private val create = host.registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
++        it?.let { uri -> password(uri, false) }
++    }
++    private val open = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
++        it?.let { uri -> password(uri, true) }
++    }
++    private var busy = false
++    private val context get() = host.requireContext()
++    private val prefs get() = context.components.settings.preferences
++
++    fun install() {
++        val group = PreferenceCategory(context)
++        group.title = "Firefox Black"
++        group.order = -100
++        host.preferenceScreen.addPreference(group)
++        fun option(title: Int, action: () -> Unit): Preference {
++            val row = Preference(context)
++            row.setTitle(title)
++            row.isIconSpaceReserved = false
++            row.setOnPreferenceClickListener { action(); true }
++            group.addPreference(row)
++            return row
++        }
++        val agent = option(R.string.black_agent) { chooseAgent() }
++        agent.setSummary(R.string.black_agent_note)
++        val privacy = SwitchPreferenceCompat(context)
++        privacy.isPersistent = false
++        privacy.isIconSpaceReserved = false
++        privacy.setTitle(R.string.black_fpp)
++        privacy.setSummary(R.string.black_fpp_note)
++        privacy.isChecked = prefs.getBoolean(FPP, false)
++        privacy.setOnPreferenceChangeListener { _, value ->
++            val enable = value as Boolean
++            prefs.edit().putBoolean(FPP, enable).apply()
++            val engine = context.components.core.engine.settings
++            if (enable) {
++                engine.fingerprintingProtection = true
++                engine.fingerprintingProtectionPrivateBrowsing = true
++            }
++            message(R.string.black_restart)
++            true
++        }
++        group.addPreference(privacy)
++        option(R.string.black_export) { if (!busy) create.launch("shortcuts.fblack") }
++        option(R.string.black_import) { if (!busy) open.launch(arrayOf("*/*")) }
++    }
++
++    private fun chooseAgent() {
++        val field = EditText(context).apply {
++            isSingleLine = true
++            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
++            filters = arrayOf(InputFilter.LengthFilter(512))
++            setText(prefs.getString(UA, ""))
++            hint = "Mozilla/5.0 …"
++        }
++        val dialog = MaterialAlertDialogBuilder(context)
++            .setTitle(R.string.black_agent).setMessage(R.string.black_agent_note)
++            .setView(field).setNeutralButton(R.string.black_default) { _, _ -> applyAgent(null) }
++            .setNegativeButton(R.string.black_desktop) { _, _ ->
++                applyAgent("Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0")
++            }
++            .setPositiveButton(android.R.string.ok, null).show()
++        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
++            val text = field.text.toString().trim()
++            if (text.any { it.code !in 32..126 }) {
++                field.error = context.getString(R.string.black_invalid_agent)
++            } else {
++                applyAgent(text.ifEmpty { null })
++                dialog.dismiss()
++            }
++        }
++    }
++
++    private fun applyAgent(value: String?) {
++        prefs.edit().putString(UA, value).apply()
++        val core = context.components.core
++        core.engine.settings.userAgentString = value
++        core.store.state.tabs.forEach { it.engineState.engineSession?.settings?.userAgentString = value }
++        message(R.string.black_reload)
++    }
++
++    private fun message(id: Int) {
++        Toast.makeText(context, id, Toast.LENGTH_LONG).show()
++    }
++
++    private fun password(uri: Uri, restore: Boolean) {
++        if (busy || uri.scheme != "content") return
++        val field = EditText(context).apply {
++            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
++            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
++            isSaveEnabled = false
++            filters = arrayOf(InputFilter.LengthFilter(256))
++        }
++        val dialog = MaterialAlertDialogBuilder(context)
++            .setTitle(if (restore) R.string.black_import else R.string.black_export)
++            .setMessage(R.string.black_pass_note).setView(field)
++            .setNegativeButton(android.R.string.cancel, null)
++            .setPositiveButton(android.R.string.ok, null).show()
++        dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
++        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
++            if (field.length() < 10) {
++                field.error = context.getString(R.string.black_min)
++                return@setOnClickListener
++            }
++            val pass = CharArray(field.length()) { field.text[it] }
++            field.text.clear()
++            dialog.dismiss()
++            val app = context.applicationContext
++            busy = true
++            host.lifecycleScope.launch {
++                try {
++                    val n = withContext(Dispatchers.IO) { transfer(app, uri, pass, restore) }
++                    if (host.isAdded) {
++                        val label = if (restore) R.string.black_added else R.string.black_saved
++                        Toast.makeText(app, app.getString(label, n), Toast.LENGTH_LONG).show()
++                    }
++                } catch (cancel: CancellationException) {
++                    throw cancel
++                } catch (_: Exception) {
++                    if (host.isAdded) message(R.string.black_failed)
++                } finally {
++                    pass.fill(0.toChar())
++                    busy = false
++                }
++            }
++        }
++    }
++
++    private suspend fun transfer(app: Context, uri: Uri, pass: CharArray, restore: Boolean): Int {
++        val core = app.components.core
++        val resolver = app.contentResolver
++        if (restore) {
++            val entries = requireNotNull(resolver.openInputStream(uri)).use { ShortcutArchive.decode(it, pass) }
++            val seen = core.pinnedSiteStorage.getPinnedSites().map { it.url }.toMutableSet()
++            val added = entries.filter { seen.add(it.second) }
++            if (added.isNotEmpty()) core.topSitesStorage.addTopSites(added, isDefault = false)
++            return added.size
++        }
++        val sites = core.pinnedSiteStorage.getPinnedSites()
++            .filter { it is TopSite.Pinned || it is TopSite.DefaultPinned }
++            .map { (it.title ?: "") to it.url }
++        val data = ShortcutArchive.encode(sites, pass)
++        requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(data) }
++        return sites.size
++    }
++
++    companion object {
++        const val UA = "black.userAgent"
++        const val FPP = "black.fingerprintingProtection"
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
+index 124a2c5..1a6335c 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
+@@ -96,6 +96,7 @@ import org.mozilla.fenix.utils.Settings
+ /** Main settings screen. */
+ @Suppress("LargeClass", "TooManyFunctions")
+ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment {
++    private val blackOptions = BlackOptions(this)
+ 
+     private val args by navArgs<SettingsFragmentArgs>()
+     private lateinit var accountUiView: AccountUiView
+@@ -229,6 +230,7 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+ 
+     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+         setPreferencesFromResource(R.xml.preferences, rootKey)
++        blackOptions.install()
+     }
+ 
+     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt
+new file mode 100644
+index 0000000..183d5f4
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt
+@@ -0,0 +1,97 @@
++package org.mozilla.fenix.settings
++
++import java.io.*
++import java.net.URI
++import java.security.SecureRandom
++import javax.crypto.Cipher
++import javax.crypto.SecretKeyFactory
++import javax.crypto.spec.GCMParameterSpec
++import javax.crypto.spec.PBEKeySpec
++import javax.crypto.spec.SecretKeySpec
++
++/** Only pinned HTTP(S) shortcuts. This format never serializes browser credentials or cookies. */
++internal object ShortcutArchive {
++    private const val MAGIC = 0x46425301
++    private const val MAX_BYTES = 4 * 1024 * 1024
++    private const val LIMIT = 2000
++
++    private fun validate(title: String, url: String) {
++        require(title.length <= 512 && url.length in 1..8192)
++        require(title.none { it.isISOControl() } && url.none { it.isISOControl() })
++        val uri = URI(url)
++        require(uri.scheme?.lowercase() in setOf("http", "https"))
++        require(!uri.host.isNullOrEmpty() && uri.rawUserInfo == null)
++    }
++
++    private fun crypt(mode: Int, data: ByteArray, password: CharArray, salt: ByteArray, iv: ByteArray): ByteArray {
++        require(password.size in 10..256)
++        val spec = PBEKeySpec(password, salt, 600000, 256)
++        val key = try {
++            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
++        } finally {
++            spec.clearPassword()
++        }
++        try {
++            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
++            cipher.init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
++            cipher.updateAAD(byteArrayOf(0x46, 0x42, 0x53, 1))
++            return cipher.doFinal(data)
++        } finally {
++            key.fill(0)
++        }
++    }
++
++    fun encode(items: List<Pair<String, String>>, password: CharArray): ByteArray {
++        require(items.size in 1..LIMIT)
++        val buffer = ByteArrayOutputStream()
++        DataOutputStream(buffer).use { out ->
++            out.writeInt(items.size)
++            for ((title, url) in items) {
++                validate(title, url)
++                out.writeUTF(title)
++                out.writeUTF(url)
++                require(buffer.size() <= MAX_BYTES - 48)
++            }
++        }
++        val random = SecureRandom()
++        val salt = ByteArray(16).also(random::nextBytes)
++        val iv = ByteArray(12).also(random::nextBytes)
++        val payload = crypt(Cipher.ENCRYPT_MODE, buffer.toByteArray(), password, salt, iv)
++        val file = ByteArrayOutputStream()
++        DataOutputStream(file).use {
++            it.writeInt(MAGIC)
++            it.write(salt)
++            it.write(iv)
++            it.write(payload)
++        }
++        return file.toByteArray()
++    }
++
++    fun decode(stream: InputStream, password: CharArray): List<Pair<String, String>> {
++        val input = DataInputStream(stream)
++        require(input.readInt() == MAGIC)
++        val salt = ByteArray(16).also { input.readFully(it) }
++        val iv = ByteArray(12).also { input.readFully(it) }
++        val body = ByteArrayOutputStream()
++        val chunk = ByteArray(8192)
++        while (true) {
++            val n = input.read(chunk)
++            if (n < 0) break
++            require(n > 0 && body.size() + n <= MAX_BYTES - 32)
++            body.write(chunk, 0, n)
++        }
++        val raw = crypt(Cipher.DECRYPT_MODE, body.toByteArray(), password, salt, iv)
++        return DataInputStream(raw.inputStream()).use {
++            val count = it.readInt()
++            require(count in 1..LIMIT)
++            val result = List(count) { _ ->
++                val title = it.readUTF()
++                val url = it.readUTF()
++                validate(title, url)
++                title to url
++            }
++            require(it.read() == -1)
++            result
++        }
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+new file mode 100644
+index 0000000..4a1cb33
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -0,0 +1,18 @@
++<resources>
++    <string name="black_agent">شناسه مرورگر (User Agent)</string>
++    <string name="black_agent_note">پیش‌فرض، شناسه دسکتاپ یا مقدار دلخواه را انتخاب کنید. چیدمان صفحه تغییر نمی‌کند.</string>
++    <string name="black_default">پیش‌فرض</string>
++    <string name="black_desktop">دسکتاپ</string>
++    <string name="black_invalid_agent">فقط نویسه‌های انگلیسی قابل چاپ مجازند.</string>
++    <string name="black_reload">برای اعمال شناسه جدید، صفحه‌ها را دوباره بارگذاری کنید.</string>
++    <string name="black_fpp">محافظت بیشتر در برابر انگشت‌نگاری</string>
++    <string name="black_fpp_note">محافظت Gecko در تب‌های عادی و خصوصی. برخی سایت‌ها ممکن است متفاوت کار کنند. پس از خاموش کردن، مرورگر را دوباره اجرا کنید.</string>
++    <string name="black_restart">برای اعمال کامل تغییرات، مرورگر را دوباره اجرا کنید.</string>
++    <string name="black_export">پشتیبان‌گیری از میانبرهای سنجاق‌شده</string>
++    <string name="black_import">بازیابی میانبرهای سنجاق‌شده</string>
++    <string name="black_pass_note">رمز حداقل ۱۰ نویسه‌ای وارد کنید. فقط لینک‌های HTTP و HTTPS سنجاق‌شده ذخیره می‌شوند. بازیابی فقط لینک‌های جدید را اضافه می‌کند.</string>
++    <string name="black_min">حداقل ۱۰ نویسه وارد کنید.</string>
++    <string name="black_failed">انتقال انجام نشد. رمز، فایل و میانبرهای سنجاق‌شده را بررسی کنید.</string>
++    <string name="black_added">میانبرهای اضافه‌شده: %1$d</string>
++    <string name="black_saved">میانبرهای ذخیره‌شده: %1$d</string>
++</resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+new file mode 100644
+index 0000000..53c9f0f
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -0,0 +1,18 @@
++<resources>
++    <string name="black_agent">User Agent</string>
++    <string name="black_agent_note">Use the default, send a desktop identity or enter a custom value. This changes the browser identity, not the screen layout.</string>
++    <string name="black_default">Default</string>
++    <string name="black_desktop">Desktop</string>
++    <string name="black_invalid_agent">Use printable English characters only.</string>
++    <string name="black_reload">Reload open tabs to use the new identity.</string>
++    <string name="black_fpp">Extra fingerprinting protection</string>
++    <string name="black_fpp_note">Enable Gecko protection in normal and private tabs. Some sites may behave differently. Restart after turning this off.</string>
++    <string name="black_restart">Restart the browser to apply the updated privacy settings.</string>
++    <string name="black_export">Back up pinned shortcuts</string>
++    <string name="black_import">Restore pinned shortcuts</string>
++    <string name="black_pass_note">Enter a password of 10 or more characters. Only pinned HTTP and HTTPS links are included. Restore adds missing links and keeps existing ones.</string>
++    <string name="black_min">Use at least 10 characters.</string>
++    <string name="black_failed">Could not transfer shortcuts. Check the password, file, and pinned links.</string>
++    <string name="black_added">Shortcuts added: %1$d</string>
++    <string name="black_saved">Shortcuts saved: %1$d</string>
++</resources>
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/ShortcutArchiveTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/ShortcutArchiveTest.kt
+new file mode 100644
+index 0000000..5a1b4ca
+--- /dev/null
++++ b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/ShortcutArchiveTest.kt
+@@ -0,0 +1,36 @@
++package org.mozilla.fenix.settings
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class ShortcutArchiveTest {
++    private val key = "test-only-321".toCharArray()
++    private val entries = List(200) { "صفحه $it" to "https://example.org/p/$it" }
++
++    @Test fun orderedRoundTrip() {
++        val file = ShortcutArchive.encode(entries, key)
++        assertEquals(entries, ShortcutArchive.decode(file.inputStream(), key))
++        assertFalse(file.contentEquals(ShortcutArchive.encode(entries, key)))
++    }
++
++    @Test fun tamperingAndWrongKey() {
++        val file = ShortcutArchive.encode(entries, key)
++        assertThrows(Exception::class.java) {
++            ShortcutArchive.decode(file.inputStream(), "test-only-999".toCharArray())
++        }
++        for (i in listOf(3, 10, file.lastIndex)) {
++            val modified = file.clone()
++            modified[i] = (modified[i].toInt() xor 1).toByte()
++            assertThrows(Exception::class.java) { ShortcutArchive.decode(modified.inputStream(), key) }
++        }
++        assertThrows(Exception::class.java) { ShortcutArchive.decode(file.copyOf(33).inputStream(), key) }
++    }
++
++    @Test fun rejectUnsafeInput() {
++        for (url in listOf("javascript:alert(1)", "file:///private", "https://a:b@example.org", "data:text/plain,x")) {
++            assertThrows(Exception::class.java) { ShortcutArchive.encode(listOf("test" to url), key) }
++        }
++        assertThrows(Exception::class.java) { ShortcutArchive.encode(entries, charArrayOf('x')) }
++        assertThrows(Exception::class.java) { ShortcutArchive.encode(List(2001) { entries.first() }, key) }
++    }
++}
