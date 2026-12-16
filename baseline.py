@@ -63,7 +63,7 @@ def apply_black(tree):
         subprocess.run(['git', 'apply', patch], cwd=tree, check=True)
 
 
-def build(tree, black=False):
+def build(tree, black=False, second=False):
     env = dict(os.environ, MOZCONFIG=str(ROOT / 'mozconfig'))
     def mach(*args):
         subprocess.run(['./mach', *args], cwd=tree, env=env, check=True)
@@ -86,7 +86,8 @@ def build(tree, black=False):
     mach('artifact', 'install', str(engine))
     mach('build', '-j2')
     # Fenix 162 uses this property to limit the ABI split to arm64-v8a.
-    mach('gradle', 'fenix:assembleDebug', *([] if black else ['-PbenchmarkTest']))
+    flags = ['-PblackSecondProfile'] if second else ([] if black else ['-PbenchmarkTest'])
+    mach('gradle', 'fenix:assembleDebug', *flags)
     out = tree / 'obj-android/gradle/build/mobile/android/fenix/app/outputs/apk/debug'
     apks = sorted(out.rglob('*.apk'))
     if not apks:
@@ -95,21 +96,22 @@ def build(tree, black=False):
     for apk in apks:
         if black:
             from verify_black import inspect
-            inspect(apk)
+            inspect(apk, second)
         verify_arm64(apk)
         subprocess.run([tools / 'apksigner', 'verify', apk], check=True)
         info = subprocess.check_output([tools / 'aapt2', 'dump', 'badging', apk], text=True)
         print(*(s for s in info.splitlines() if s.startswith(('package:', 'native-code:'))), sep='\n')
         subprocess.run(['sha256sum', apk], check=True)
-    mach('gradle', 'fenix:testDebugUnitTest', 'fenix:lintDebug')
+    mach('gradle', 'fenix:testDebugUnitTest', 'fenix:lintDebug', *flags)
 
 
 if __name__ == '__main__':
     args = argparse.ArgumentParser()
     args.add_argument('--prepare-only', action='store_true')
     args.add_argument('--black', action='store_true')
+    args.add_argument('--second', action='store_true', help='Build optional second Black package')
     options = args.parse_args()
     dest = Path.cwd() / 'mozilla'
     prepare(Path.cwd() / f'firefox-{VERSION}.tar.xz', dest)
     if not options.prepare_only:
-        build(dest, options.black)
+        build(dest, options.black or options.second, options.second)
