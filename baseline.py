@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parent
 LOCK = json.loads((ROOT / 'upstream.json').read_text())
@@ -43,6 +44,16 @@ def prepare(archive, tree):
     check_tree(tree)
 
 
+def verify_arm64(apk):
+    with zipfile.ZipFile(apk) as archive:
+        libs = {name for name in archive.namelist()
+                if name.startswith('lib/') and name.endswith('.so')}
+    if {name.split('/')[1] for name in libs} != {'arm64-v8a'}:
+        raise ValueError('Only arm64-v8a native libraries are permitted')
+    if 'lib/arm64-v8a/libxul.so' not in libs:
+        raise ValueError('Missing Gecko engine')
+
+
 def build(tree):
     env = dict(os.environ, MOZCONFIG=str(ROOT / 'mozconfig'))
     def mach(*args):
@@ -62,13 +73,16 @@ def build(tree):
     env['MOZ_ARTIFACT_FILE'] = str(engine)
     mach('configure')
     mach('artifact', 'install', str(engine))
-    mach('gradle', 'fenix:assembleDebug')
+    mach('build', '-j2')
+    # Fenix 162 uses this property to limit the ABI split to arm64-v8a.
+    mach('gradle', 'fenix:assembleDebug', '-PbenchmarkTest')
     out = tree / 'obj-android/gradle/build/mobile/android/fenix/app/outputs/apk/debug'
     apks = sorted(out.rglob('*.apk'))
     if not apks:
         raise RuntimeError('No Fenix debug APK')
     tools = Path(env['ANDROID_HOME']) / 'build-tools/37.0.0'
     for apk in apks:
+        verify_arm64(apk)
         subprocess.run([tools / 'apksigner', 'verify', apk], check=True)
         info = subprocess.check_output([tools / 'aapt2', 'dump', 'badging', apk], text=True)
         print(*(s for s in info.splitlines() if s.startswith(('package:', 'native-code:'))), sep='\n')
