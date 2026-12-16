@@ -1,0 +1,463 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index 4e2a744..bc3a569 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -48,7 +48,7 @@ android {
+             arg("room.schemaLocation", "$projectDir/schemas".toString())
+         }
+ 
+-        applicationId "org.mozilla"
++        applicationId "com.firefoxblack.browser"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+         versionCode 1
+@@ -68,7 +68,7 @@ android {
+         // This should be the base URL used to call the AMO API.
+         buildConfigField "String", "AMO_SERVER_URL", "\"https://services.addons.mozilla.org\""
+ 
+-        def deepLinkSchemeValue = "fenix-dev"
++        def deepLinkSchemeValue = "firefoxblack-dev"
+         buildConfigField "String", "DEEP_LINK_SCHEME", "\"$deepLinkSchemeValue\""
+ 
+         manifestPlaceholders = [
+@@ -111,14 +111,14 @@ android {
+         debug {
+             shrinkResources = false
+             minifyEnabled = false
+-            applicationIdSuffix ".fenix.debug"
++            applicationIdSuffix ".debug"
+             resValue "bool", "IS_DEBUG", "true"
+             pseudoLocalesEnabled = true
+         }
+         nightly releaseTemplate >> {
+             applicationIdSuffix ".fenix"
+             buildConfigField "boolean", "USE_RELEASE_VERSIONING", "true"
+-            def deepLinkSchemeValue = "fenix-nightly"
++            def deepLinkSchemeValue = "firefoxblack-nightly"
+             buildConfigField "String", "DEEP_LINK_SCHEME", "\"$deepLinkSchemeValue\""
+             manifestPlaceholders.putAll([
+                     "deepLinkScheme": deepLinkSchemeValue
+@@ -127,7 +127,7 @@ android {
+         beta releaseTemplate >> {
+             buildConfigField "boolean", "USE_RELEASE_VERSIONING", "true"
+             applicationIdSuffix ".firefox_beta"
+-            def deepLinkSchemeValue = "fenix-beta"
++            def deepLinkSchemeValue = "firefoxblack-beta"
+             buildConfigField "String", "DEEP_LINK_SCHEME", "\"$deepLinkSchemeValue\""
+             manifestPlaceholders.putAll([
+                     // This release type is meant to replace Firefox (Beta channel) and therefore needs to inherit
+@@ -143,8 +143,8 @@ android {
+         }
+         release releaseTemplate >> {
+             buildConfigField "boolean", "USE_RELEASE_VERSIONING", "true"
+-            applicationIdSuffix ".firefox"
+-            def deepLinkSchemeValue = "fenix"
++            applicationIdSuffix ""
++            def deepLinkSchemeValue = "firefoxblack"
+             buildConfigField "String", "DEEP_LINK_SCHEME", "\"$deepLinkSchemeValue\""
+             manifestPlaceholders.putAll([
+                     // This release type is meant to replace Firefox (Release channel) and therefore needs to inherit
+diff --git a/mobile/android/fenix/app/src/main/AndroidManifest.xml b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+index 221b848..208f905 100644
+--- a/mobile/android/fenix/app/src/main/AndroidManifest.xml
++++ b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+@@ -74,9 +74,9 @@
+         android:allowBackup="false"
+         android:dataExtractionRules="@xml/data_extraction_rules"
+         android:fullBackupContent="false"
+-        android:icon="@mipmap/ic_launcher"
++        android:icon="@mipmap/black_launcher"
+         android:label="@string/app_name"
+-        android:roundIcon="@mipmap/ic_launcher_round"
++        android:roundIcon="@mipmap/black_launcher"
+         android:supportsRtl="true"
+         android:theme="@style/NormalTheme"
+         android:usesCleartextTraffic="true"
+@@ -530,7 +530,6 @@
+                 <data android:host="enable_private_browsing"/>
+                 <data android:host="home"/>
+                 <data android:host="home_collections"/>
+-                <data android:host="install_search_widget"/>
+                 <data android:host="make_default_browser"/>
+                 <data android:host="open"/>
+                 <data android:host="privacy_report"/>
+@@ -689,7 +688,7 @@
+ 
+             <meta-data
+                 android:name="com.android.systemui.action_assist_icon"
+-                android:resource="@mipmap/ic_launcher" />
++                android:resource="@mipmap/black_launcher" />
+ 
+         </activity>
+ 
+@@ -783,50 +782,6 @@
+             android:foregroundServiceType="dataSync"
+             android:exported="false" />
+ 
+-        <receiver
+-            android:name="org.mozilla.gecko.search.SearchWidgetProvider"
+-            android:exported="true">
+-            <intent-filter>
+-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+-            </intent-filter>
+-            <meta-data
+-                android:name="android.appwidget.provider"
+-                android:resource="@xml/search_widget_info" />
+-        </receiver>
+-
+-        <receiver
+-            android:name=".widget.glance.SearchBarWidgetReceiver"
+-            android:exported="true">
+-            <intent-filter>
+-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+-            </intent-filter>
+-            <meta-data
+-                android:name="android.appwidget.provider"
+-                android:resource="@xml/search_bar_widget_info" />
+-        </receiver>
+-
+-        <receiver
+-            android:name=".widget.glance.SearchBarWithLensWidgetReceiver"
+-            android:exported="true">
+-            <intent-filter>
+-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+-            </intent-filter>
+-            <meta-data
+-                android:name="android.appwidget.provider"
+-                android:resource="@xml/search_bar_with_lens_widget_info" />
+-        </receiver>
+-
+-        <receiver
+-            android:name=".widget.glance.CompactSearchBarWidgetReceiver"
+-            android:exported="true">
+-            <intent-filter>
+-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+-            </intent-filter>
+-            <meta-data
+-                android:name="android.appwidget.provider"
+-                android:resource="@xml/compact_search_bar_widget_info" />
+-        </receiver>
+-
+         <receiver
+             android:name=".privacyreport.PrivacyReportNotificationReceiver"
+             android:exported="false" />
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt
+index 7da500b..728ba6e 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt
+@@ -558,7 +558,7 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
+                 scope = lifecycleScope,
+                 splashScreenTimeout = FxNimbus.features.splashScreen.value().maximumDurationMs.toLong(),
+                 storage = DefaultSplashScreenStorage(components.settings),
+-                showSplashScreen = { installSplashScreen().setKeepOnScreenCondition(it) },
++                showSplashScreen = { installSplashScreen() },
+                 onSplashScreenFinished = { result ->
+                     if (result.sendTelemetry) {
+                         SplashScreen.firstLaunchExtended.record(
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
+index f086890..b93796c 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
+@@ -76,6 +76,7 @@ class HomeSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
+         }
+ 
+         requirePreference<CheckBoxPreference>(R.string.pref_key_enable_contile).apply {
++            isVisible = false
+             isChecked = fenixSettings.showContileFeature
+             onPreferenceChangeListener = createMetricPreferenceChangeListener("contile")
+         }
+@@ -101,13 +102,13 @@ class HomeSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
+         }
+ 
+         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_pocket_homescreen_recommendations).apply {
+-            isVisible = contentRecommendationsHelper.isContentRecommendationsFeatureEnabled(requireContext())
++            isVisible = false
+             isChecked = fenixSettings.showPocketRecommendationsFeature
+             onPreferenceChangeListener = createMetricPreferenceChangeListener("pocket")
+         }
+ 
+         requirePreference<CheckBoxPreference>(R.string.pref_key_pocket_sponsored_stories).apply {
+-            isVisible = contentRecommendationsHelper.isPocketSponsoredStoriesFeatureEnabled(requireContext())
++            isVisible = false
+             isChecked = fenixSettings.showPocketSponsoredStories
+             onPreferenceChangeListener = Preference.OnPreferenceChangeListener { preference, newValue ->
+                 val newBooleanValue = newValue as? Boolean ?: return@OnPreferenceChangeListener false
+@@ -138,6 +139,7 @@ class HomeSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
+         }
+ 
+         requirePreference<Preference>(R.string.pref_key_wallpapers).apply {
++            isVisible = false
+             setOnPreferenceClickListener {
+                 view
+                     ?.findNavController()
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/search/SearchEngineFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/search/SearchEngineFragment.kt
+index 4956ce2..b147507 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/search/SearchEngineFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/search/SearchEngineFragment.kt
+@@ -47,7 +47,7 @@ class SearchEngineFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
+         )
+ 
+         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_show_sponsored_suggestions).apply {
+-            isVisible = context.components.settings.enableFxSuggest
++            isVisible = false
+         }
+         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_show_nonsponsored_suggestions).apply {
+             isVisible = context.components.settings.enableFxSuggest
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/theme/ThemeManager.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/theme/ThemeManager.kt
+index 6392981..80d475a 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/theme/ThemeManager.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/theme/ThemeManager.kt
+@@ -159,9 +159,4 @@ class DefaultThemeManager(
+  * @param shouldUseOledTheme Whether the OLED theme is selected.
+  */
+ fun getTheme(browsingMode: BrowsingMode, isSystemInDarkTheme: Boolean, shouldUseOledTheme: Boolean): Theme =
+-    when {
+-        browsingMode.isPrivate -> Theme.Private
+-        !isSystemInDarkTheme -> Theme.Light
+-        shouldUseOledTheme -> Theme.Oled
+-        else -> Theme.Dark
+-    }
++    if (browsingMode.isPrivate) Theme.Private else Theme.Oled
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/AddSearchWidgetPrompt.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/AddSearchWidgetPrompt.kt
+index 4b8ebd8..28c284d 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/AddSearchWidgetPrompt.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/AddSearchWidgetPrompt.kt
+@@ -30,4 +30,4 @@ fun maybeShowAddSearchWidgetPrompt(
+ 
+ /** Checks whether the device is capable of displaying the "add search widget" prompt. */
+ fun canShowAddSearchWidgetPrompt(appWidgetManager: AppWidgetManager?) =
+-    appWidgetManager?.isRequestPinAppWidgetSupported == true
++    false
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
+index 9190824..e2b78b6 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
+@@ -200,7 +200,7 @@ class Settings(
+     var showPocketRecommendationsFeature by
+         lazyFeatureFlagBooleanPreference(
+             appContext.getPreferenceKey(R.string.pref_key_pocket_homescreen_recommendations),
+-            featureFlag = ContentRecommendationsFeatureHelper.isContentRecommendationsFeatureEnabled(appContext),
++            featureFlag = false,
+             defaultValue = { homescreenSections[HomeScreenSection.POCKET] == true },
+         )
+ 
+@@ -244,7 +244,7 @@ class Settings(
+         lazyFeatureFlagBooleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_pocket_sponsored_stories),
+             defaultValue = { homescreenSections[HomeScreenSection.POCKET_SPONSORED_STORIES] == true },
+-            featureFlag = ContentRecommendationsFeatureHelper.isPocketSponsoredStoriesFeatureEnabled(appContext),
++            featureFlag = false,
+         )
+ 
+     /** Indicates whether or not the "Recently Visited" section should be shown on the home screen. */
+@@ -579,7 +579,7 @@ class Settings(
+     var currentWallpaperName by
+         stringPreference(
+             appContext.getPreferenceKey(R.string.pref_key_current_wallpaper),
+-            default = Wallpaper.EdgeToEdge.name,
++            default = Wallpaper.Default.name,
+         )
+ 
+     /**
+@@ -630,7 +630,7 @@ class Settings(
+     var showWallpaperOnboarding by
+         booleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_wallpapers_onboarding),
+-            default = true,
++            default = false,
+         )
+ 
+     var openLinksInAPrivateTab by
+@@ -715,7 +715,7 @@ class Settings(
+     var isTelemetryEnabled by
+         booleanPreference(
+             appContext.getPreferenceKey(R.string.pref_key_telemetry),
+-            default = true,
++            default = false,
+         )
+ 
+     var isMarketingTelemetryEnabled by
+@@ -1270,7 +1270,7 @@ class Settings(
+     var shouldUseOledTheme by
+         booleanPreference(
+             appContext.getPreferenceKey(R.string.pref_key_oled_theme),
+-            default = false,
++            default = true,
+         )
+ 
+     var shouldFollowDeviceTheme by
+@@ -2422,7 +2422,7 @@ class Settings(
+     var showContileFeature by
+         booleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_enable_contile),
+-            default = true,
++            default = false,
+         )
+ 
+     /** Blocklist used to filter items from the home screen that have previously been removed. */
+@@ -2703,7 +2703,7 @@ class Settings(
+     var enableAdsClientForStories by
+         booleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_enable_ads_client_for_stories),
+-            default = { FxNimbus.features.adsClientForStories.value().enabled },
++            default = false,
+         )
+ 
+     /** Indicates if more shortcuts should be shown. */
+@@ -2734,7 +2734,7 @@ class Settings(
+     var enableHomepageWeatherWidget by
+         booleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_enable_homepage_weather_widget),
+-            default = { FxNimbus.features.homepageWeatherWidget.value().enabled },
++            default = false,
+         )
+ 
+     /** Indicates if the Homepage Weather Widget should be visible on the homepage. */
+@@ -2748,7 +2748,7 @@ class Settings(
+     var enableHomepageWrexhamWidget by
+         booleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_enable_homepage_wrexham_widget),
+-            default = { FxNimbus.features.homepageWrexhamWidget.value().enabled },
++            default = false,
+         )
+ 
+     /** Indicates if the Homepage Wrexham Widget should be visible on the homepage. */
+@@ -2818,7 +2818,7 @@ class Settings(
+         lazyFeatureFlagBooleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_show_sponsored_suggestions),
+             defaultValue = { enableFxSuggest },
+-            featureFlag = FeatureFlags.FX_SUGGEST,
++            featureFlag = false,
+         )
+ 
+     /**
+@@ -3535,7 +3535,7 @@ class Settings(
+     var enableOledTheme by
+         booleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_enable_oled_theme),
+-            default = { FxNimbus.features.oledTheme.value().enabled },
++            default = true,
+         )
+ 
+     /** Indicates if Homepage Customization is enabled. */
+diff --git a/mobile/android/fenix/app/src/main/res/drawable/black_mark.xml b/mobile/android/fenix/app/src/main/res/drawable/black_mark.xml
+new file mode 100644
+index 0000000..59ea686
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/res/drawable/black_mark.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="108dp" android:height="108dp"
++    android:viewportWidth="108" android:viewportHeight="108">
++    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
++        android:pathData="M36,30 H56 C75,30 77,46 68,53 C81,60 74,78 57,78 H36 Z M46,39 V49 H56 C65,49 65,39 56,39 Z M46,58 V69 H58 C67,69 67,58 58,58 Z" />
++</vector>
+diff --git a/mobile/android/fenix/app/src/main/res/mipmap-anydpi/black_launcher.xml b/mobile/android/fenix/app/src/main/res/mipmap-anydpi/black_launcher.xml
+new file mode 100644
+index 0000000..142a781
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/res/mipmap-anydpi/black_launcher.xml
+@@ -0,0 +1,5 @@
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@android:color/black" />
++    <foreground android:drawable="@drawable/black_mark" />
++    <monochrome android:drawable="@drawable/black_mark" />
++</adaptive-icon>
+diff --git a/mobile/android/fenix/app/src/main/res/values/colors.xml b/mobile/android/fenix/app/src/main/res/values/colors.xml
+index 874b8ea..23bfef6 100644
+--- a/mobile/android/fenix/app/src/main/res/values/colors.xml
++++ b/mobile/android/fenix/app/src/main/res/values/colors.xml
+@@ -100,16 +100,16 @@
+     <color name="fx_mobile_private_primary_inverse">@color/novaViolet70</color>
+     <color name="fx_mobile_private_secondary">@color/novaGray20</color>
+     <color name="fx_mobile_private_on_secondary">@color/novaGray80</color>
+-    <color name="fx_mobile_private_secondary_container">@color/novaViolet70</color>
++    <color name="fx_mobile_private_secondary_container">#202020</color>
+     <color name="fx_mobile_private_on_secondary_container">@color/novaVioletDesaturated0</color>
+     <color name="fx_mobile_private_tertiary">@color/novaViolet30</color>
+     <color name="fx_mobile_private_on_tertiary">@color/novaGray80</color>
+     <color name="fx_mobile_private_tertiary_container">@color/novaVioletDesaturated90</color>
+     <color name="fx_mobile_private_on_tertiary_container">@color/novaVioletDesaturated0</color>
+-    <color name="fx_mobile_private_background">@color/novaVioletDesaturated90</color>
+-    <color name="fx_mobile_private_on_background">@color/novaVioletDesaturated0</color>
+-    <color name="fx_mobile_private_surface">@color/novaVioletDesaturated90</color>
+-    <color name="fx_mobile_private_on_surface">@color/novaVioletDesaturated0</color>
++    <color name="fx_mobile_private_background">#000000</color>
++    <color name="fx_mobile_private_on_background">#FFFFFF</color>
++    <color name="fx_mobile_private_surface">#000000</color>
++    <color name="fx_mobile_private_on_surface">#FFFFFF</color>
+     <color name="fx_mobile_private_surface_variant">@color/novaVioletDesaturated80</color>
+     <color name="fx_mobile_private_on_surface_variant">@color/novaVioletDesaturated0A70</color>
+     <color name="fx_mobile_private_surface_inverse">@color/novaGray30</color>
+@@ -166,14 +166,14 @@
+     <!-- Material3 color variables -->
+     <color name="fx_mobile_oled_primary_container">@color/novaViolet70</color>
+     <color name="fx_mobile_oled_on_primary_container">@color/novaGray20</color>
+-    <color name="fx_mobile_oled_secondary_container">@color/novaVioletDesaturated80</color>
++    <color name="fx_mobile_oled_secondary_container">#202020</color>
+     <color name="fx_mobile_oled_on_secondary_container">@color/novaGray20</color>
+     <color name="fx_mobile_oled_tertiary_container">@color/novaGray90</color>
+     <color name="fx_mobile_oled_on_tertiary_container">@color/novaGray20</color>
+-    <color name="fx_mobile_oled_background">@color/novaBlack</color>
+-    <color name="fx_mobile_oled_on_background">@color/novaGray20</color>
+-    <color name="fx_mobile_oled_surface">@color/novaBlack</color>
+-    <color name="fx_mobile_oled_on_surface">@color/novaGray20</color>
++    <color name="fx_mobile_oled_background">#000000</color>
++    <color name="fx_mobile_oled_on_background">#FFFFFF</color>
++    <color name="fx_mobile_oled_surface">#000000</color>
++    <color name="fx_mobile_oled_on_surface">#FFFFFF</color>
+     <color name="fx_mobile_oled_on_surface_variant">@color/novaGray40</color>
+     <color name="fx_mobile_oled_error_container">@color/novaRed80</color>
+     <color name="fx_mobile_oled_on_error_container">@color/novaGray20</color>
+diff --git a/mobile/android/fenix/app/src/main/res/values/static_strings.xml b/mobile/android/fenix/app/src/main/res/values/static_strings.xml
+index cffaf2f..ce09338 100644
+--- a/mobile/android/fenix/app/src/main/res/values/static_strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values/static_strings.xml
+@@ -4,7 +4,7 @@
+    - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+ <resources xmlns:tools="http://schemas.android.com/tools">
+     <!-- Name of the application -->
+-    <string name="app_name" translatable="false">Firefox Fenix</string>
++    <string name="app_name" translatable="false">Firefox Black</string>
+     <string name="firefox" translatable="false">Firefox</string>
+ 
+     <!-- Preference for developers -->
+diff --git a/mobile/android/fenix/app/src/main/res/values/styles.xml b/mobile/android/fenix/app/src/main/res/values/styles.xml
+index 9747971..3cc87d5 100644
+--- a/mobile/android/fenix/app/src/main/res/values/styles.xml
++++ b/mobile/android/fenix/app/src/main/res/values/styles.xml
+@@ -4,10 +4,10 @@
+    - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+ <resources xmlns:tools="http://schemas.android.com/tools">
+     <style name="SplashScreenThemeBase" parent="Theme.SplashScreen">
+-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+-        <item name="windowSplashScreenBackground">@color/fx_mobile_splashscreen_background</item>
+-        <item name="postSplashScreenTheme">@style/NormalTheme</item>
+-        <item name="windowSplashScreenAnimationDuration">12000</item>
++        <item name="windowSplashScreenAnimatedIcon">@android:color/transparent</item>
++        <item name="windowSplashScreenBackground">@android:color/black</item>
++        <item name="postSplashScreenTheme">@style/OledTheme</item>
++        <item name="windowSplashScreenAnimationDuration">0</item>
+         <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="27">default</item>
+     </style>
+ 
+diff --git a/mobile/android/fenix/app/src/main/res/xml/customization_preferences.xml b/mobile/android/fenix/app/src/main/res/xml/customization_preferences.xml
+index 9a2bca5..eda8038 100644
+--- a/mobile/android/fenix/app/src/main/res/xml/customization_preferences.xml
++++ b/mobile/android/fenix/app/src/main/res/xml/customization_preferences.xml
+@@ -7,6 +7,7 @@
+     android:key="@string/pref_key_customization_preference_screen" >
+     <androidx.preference.PreferenceCategory
+         android:layout="@layout/preference_cat_style"
++        app:isPreferenceVisible="false"
+         android:title="@string/preferences_app_icon"
+         android:key="@string/pref_key_customization_category_app_icon"
+         app:allowDividerBelow="false"
+@@ -17,6 +18,7 @@
+ 
+     <androidx.preference.PreferenceCategory
+         android:layout="@layout/preference_cat_style"
++        app:isPreferenceVisible="false"
+         android:title="@string/preferences_theme"
+         app:iconSpaceReserved="false">
+         <org.mozilla.fenix.settings.RadioButtonPreference
