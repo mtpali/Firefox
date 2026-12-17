@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>آزمون محلی Firefox Black</title>
+<style>
+body{margin:24px auto;max-width:36rem;padding:0 20px;background:#000;color:#eee;font:17px/1.9 system-ui}
+h1{font-size:1.4rem}section{border-block-start:1px solid #404040;padding-block:1rem}output{display:block;overflow-wrap:anywhere;color:#92e9d6}
+label{display:block}button,input{background:#161616;border:1px solid #777;color:#fff;border-radius:.5rem;padding:.5rem .85rem;font:inherit;margin:.25rem}input{width:90%}p{color:#ccc}button:focus-visible,input:focus-visible{outline:3px solid #92e9d6}
+</style>
+<h1>آزمون محلی Firefox Black</h1>
+<p>این صفحه فقط برای آزمون است. از رمز و پیامک واقعی استفاده نکنید. هیچ داده‌ای به شبکه فرستاده نمی‌شود.</p>
+<section>هویت مرورگر<output id="ua" dir="ltr"></output>
+منطقهٔ زمانی<output id="zone" dir="ltr"></output></section>
+<section>
+نشانگر آزمایشی همین فضا<output id="marker"></output>
+<button id="write">ساخت نشانگر تصادفی</button><button id="clear">پاک کردن نشانگر</button>
+<p>نشانگر بسازید. همین نشانی را در یک فضای جدید باز کنید. در فضای دوم نباید نشانگر اول دیده شود. با بازگشت به تب اول و بارگذاری دوباره، نشانگر اول باید برگردد.</p>
+</section>
+<section>
+<label>رمز ساختگی<input type="password" autocomplete="new-password" dir="ltr"></label>
+<label>کد آزمایشی<input type="text" autocomplete="one-time-code" inputmode="numeric" dir="ltr"></label>
+</section>
+<script>
+const q = id => document.getElementById(id);
+q("ua").textContent = navigator.userAgent;
+q("zone").textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const key = "black-test-marker-v3";
+function update(action) {
+  try {
+    if (action === "write") localStorage.setItem(key, crypto.randomUUID());
+    if (action === "clear") localStorage.removeItem(key);
+    q("marker").textContent = localStorage.getItem(key) || "خالی";
+  } catch { q("marker").textContent = "فضای محلی در این نشانی در دسترس نیست."; }
+}
+q("write").onclick = () => update("write");
+q("clear").onclick = () => update("clear");
+update();
+</script>
+</html>
