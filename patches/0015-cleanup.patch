@@ -1,0 +1,186 @@
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/WordmarkAndLogo.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/WordmarkAndLogo.kt
+deleted file mode 100644
+index 80e2ae8..0000000
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/WordmarkAndLogo.kt
++++ /dev/null
+@@ -1,85 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-package org.mozilla.fenix.home.ui
+-
+-import androidx.compose.foundation.Image
+-import androidx.compose.foundation.layout.Row
+-import androidx.compose.foundation.layout.height
+-import androidx.compose.foundation.layout.padding
+-import androidx.compose.runtime.Composable
+-import androidx.compose.ui.Alignment
+-import androidx.compose.ui.Modifier
+-import androidx.compose.ui.graphics.Color
+-import androidx.compose.ui.graphics.ColorFilter
+-import androidx.compose.ui.res.dimensionResource
+-import androidx.compose.ui.res.painterResource
+-import androidx.compose.ui.res.stringResource
+-import androidx.compose.ui.semantics.SemanticsPropertyKey
+-import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+-import androidx.compose.ui.semantics.semantics
+-import androidx.compose.ui.semantics.testTag
+-import androidx.compose.ui.semantics.testTagsAsResourceId
+-import androidx.compose.ui.unit.dp
+-import org.mozilla.fenix.R
+-import org.mozilla.fenix.home.ui.HomepageTestTag.HOMEPAGE_WORDMARK_LOGO
+-import org.mozilla.fenix.home.ui.HomepageTestTag.HOMEPAGE_WORDMARK_TEXT
+-
+-/** Semantic property for accessing a Composable item's current resource property. */
+-internal val ResourceId = SemanticsPropertyKey<Int>("ResourceId")
+-internal var SemanticsPropertyReceiver.resourceId by ResourceId
+-
+-private val LOGO_HEIGHT = 40.dp
+-private val LOGO_PADDING = 10.dp
+-
+-/**
+- * The Firefox logo followed by the Firefox wordmark.
+- *
+- * @param wordmarkTextColor Tint applied to the wordmark text, or null to leave it untinted.
+- * @param modifier [Modifier] to be applied to the layout.
+- */
+-@Composable
+-internal fun WordmarkAndLogo(
+-    wordmarkTextColor: Color?,
+-    modifier: Modifier = Modifier,
+-) {
+-    Row(
+-        modifier = modifier,
+-        verticalAlignment = Alignment.CenterVertically,
+-    ) {
+-        Logo()
+-        Wordmark(wordmarkTextColor)
+-    }
+-}
+-
+-@Composable
+-internal fun Logo() {
+-    Image(
+-        modifier =
+-            Modifier.height(LOGO_HEIGHT)
+-                .semantics {
+-                    testTagsAsResourceId = true
+-                    testTag = HOMEPAGE_WORDMARK_LOGO
+-                    resourceId = R.attr.fenixWordmarkLogo
+-                }
+-                .padding(end = LOGO_PADDING),
+-        painter = painterResource(getAttr(R.attr.fenixWordmarkLogo)),
+-        contentDescription = null,
+-    )
+-}
+-
+-@Composable
+-internal fun Wordmark(color: Color?) {
+-    Image(
+-        modifier =
+-            Modifier.semantics {
+-                    testTagsAsResourceId = true
+-                    testTag = HOMEPAGE_WORDMARK_TEXT
+-                }
+-                .height(dimensionResource(R.dimen.wordmark_text_height)),
+-        painter = painterResource(getAttr(R.attr.fenixWordmarkText)),
+-        colorFilter = color?.let { ColorFilter.tint(it) },
+-        contentDescription = stringResource(R.string.app_name),
+-    )
+-}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/CustomizationFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/CustomizationFragment.kt
+index 6e3c79e..28438f9 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/CustomizationFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/CustomizationFragment.kt
+@@ -22,7 +22,6 @@ import androidx.preference.SwitchPreferenceCompat
+ import kotlinx.coroutines.flow.combine
+ import kotlinx.coroutines.flow.distinctUntilChanged
+ import kotlinx.coroutines.launch
+-import mozilla.components.feature.summarize.settings.SummarizationSettings
+ import org.mozilla.fenix.FeatureFlags
+ import org.mozilla.fenix.GleanMetrics.AppTheme
+ import org.mozilla.fenix.GleanMetrics.CustomizationSettings
+@@ -60,11 +59,8 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
+     private var isOledThemeApplied = false
+ 
+     // Cached reactive feature state used when (re)building preferences.
+-    // Defaults match the DataStore defaults (summarization off, translations on)
+     private var dynamicFeaturesStatus =
+         DynamicFeaturesStatus(
+-            isSummarizationFeatureEnabled = false,
+-            isSummarizationGestureEnabled = false,
+             isTranslationsFeatureEnabled = true,
+             isTranslationsFeatureSupported = false,
+         )
+@@ -82,18 +78,13 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
+ 
+         viewLifecycleOwner.lifecycleScope.launch {
+             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.CREATED) {
+-                val summarizationDataStore = SummarizationSettings.dataStore(requireContext())
+                 val translationsDataStore = TranslationsEnabledSettings.dataStore(requireContext())
+                 val browserStore = requireComponents.core.store
+                 combine(
+-                        summarizationDataStore.getFeatureEnabledUserStatus(),
+-                        summarizationDataStore.getGestureEnabledUserStatus(),
+                         translationsDataStore.isEnabled,
+                         browserStore.stateFlow,
+-                    ) { isSummarizationEnabled, isSummarizationGestureEnabled, areTranslationsEnabled, browserState ->
++                    ) { areTranslationsEnabled, browserState ->
+                         DynamicFeaturesStatus(
+-                            isSummarizationFeatureEnabled = isSummarizationEnabled == true,
+-                            isSummarizationGestureEnabled = isSummarizationGestureEnabled,
+                             isTranslationsFeatureEnabled = areTranslationsEnabled,
+                             isTranslationsFeatureSupported = browserState.translationEngine.isEngineSupported ?: false,
+                         )
+@@ -137,8 +128,6 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
+         val tabletAndTabStripEnabled = Settings(requireContext()).isTabStripEnabled
+         setupGesturesCategory(
+             isSwipeToolbarToSwitchTabsVisible = !tabletAndTabStripEnabled,
+-            isSummarizationEnabled = status.isSummarizationFeatureEnabled,
+-            isSummarizationGestureEnabled = status.isSummarizationGestureEnabled,
+         )
+     }
+ 
+@@ -400,8 +389,6 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
+ 
+     private fun setupGesturesCategory(
+         isSwipeToolbarToSwitchTabsVisible: Boolean,
+-        isSummarizationEnabled: Boolean,
+-        isSummarizationGestureEnabled: Boolean,
+     ) {
+         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_website_pull_to_refresh).apply {
+             isVisible = FeatureFlags.PULL_TO_REFRESH_ENABLED
+@@ -462,8 +449,6 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
+     }
+ 
+     private data class DynamicFeaturesStatus(
+-        val isSummarizationFeatureEnabled: Boolean,
+-        val isSummarizationGestureEnabled: Boolean,
+         val isTranslationsFeatureEnabled: Boolean,
+         val isTranslationsFeatureSupported: Boolean,
+     )
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/strings.xml b/mobile/android/fenix/app/src/main/res/values-fa/strings.xml
+index 0e8b3b8..b386404 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/strings.xml
+@@ -2748,7 +2748,6 @@
+   <!-- Text shown on the trackers blocked card when no trackers have been blocked yet -->
+   <string name="trackers_blocked_empty">از شما محافظت می‌شود</string>
+   <!-- Text shown below the trackers blocked card with typing animation -->
+-  <string name="help_catch_trackers">به شکار ردیاب‌ها کمک کنید</string>
+   <!-- Preference for enhanced tracking protection for the standard protection settings -->
+   <string name="preference_enhanced_tracking_protection_standard_default_1">استاندارد (پیش‌گزیده)</string>
+   <!-- Preference description for enhanced tracking protection for the standard protection settings -->
+diff --git a/mobile/android/fenix/app/src/main/res/values/strings.xml b/mobile/android/fenix/app/src/main/res/values/strings.xml
+index e746157..30ec554 100644
+--- a/mobile/android/fenix/app/src/main/res/values/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values/strings.xml
+@@ -2507,7 +2507,6 @@
+     <!-- Text shown on the trackers blocked card when no trackers have been blocked yet -->
+     <string name="trackers_blocked_empty">You’re protected</string>
+     <!-- Text shown below the trackers blocked card with typing animation -->
+-    <string name="help_catch_trackers">Help catch trackers</string>
+ 
+     <!-- Preference for enhanced tracking protection for the standard protection settings -->
+     <string name="preference_enhanced_tracking_protection_standard_default_1">Standard (default)</string>
