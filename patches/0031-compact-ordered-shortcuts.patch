@@ -1,0 +1,517 @@
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt
+index 495ff3e..4355ce3 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt
+@@ -203,7 +203,7 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
+         super.onCreate()
+         if (isMainProcess()) {
+             applicationScope.launch(IO) {
+-                getSharedPreferences("black_tools", 0).contains("zone")
++                org.mozilla.fenix.home.topsites.BlackHome.observe(this@FenixApplication)
+             }
+         }
+         initializeFenixProcess()
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/BlackHome.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/BlackHome.kt
+new file mode 100644
+index 0000000..ef50b51
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/BlackHome.kt
+@@ -0,0 +1,53 @@
++package org.mozilla.fenix.home.topsites
++
++import android.content.Context
++import android.content.SharedPreferences
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.channels.Channel
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.withContext
++
++/** One observer per active profile process, started before the first homepage. */
++internal object BlackHome {
++    private const val ORDER = "home.pinOrder"
++    data class Layout(val list: Boolean, val ids: List<Long>)
++
++    private val current = MutableStateFlow<Layout?>(null)
++    val layout = current.asStateFlow()
++
++    @Volatile private var loaded: SharedPreferences? = null
++
++    suspend fun observe(app: Context) = withContext(Dispatchers.IO) {
++        val prefs = app.applicationContext.getSharedPreferences("black_tools", 0)
++        val changes = Channel<Unit>(Channel.CONFLATED)
++        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
++            if (key == null || key == "list" || key == ORDER) changes.trySend(Unit)
++        }
++        prefs.registerOnSharedPreferenceChangeListener(listener)
++        try {
++            changes.trySend(Unit)
++            for (event in changes) {
++                val list = prefs.getBoolean("list", false)
++                val ids = PinnedOrder.decode(prefs.getString(ORDER, null))
++                loaded = prefs
++                current.value = Layout(list, ids)
++            }
++        } finally {
++            prefs.unregisterOnSharedPreferenceChangeListener(listener)
++            changes.close()
++        }
++    }
++
++    fun save(ids: List<Long>) {
++        // Only available after the cold read has completed.
++        loaded?.edit()?.putString(ORDER, ids.joinToString(","))?.apply()
++    }
++
++    fun readForBackup(app: Context): List<Long> =
++        PinnedOrder.decode(app.getSharedPreferences("black_tools", 0).getString(ORDER, null))
++
++    fun restore(app: Context, ids: List<Long>) {
++        app.getSharedPreferences("black_tools", 0).edit().putString(ORDER, ids.joinToString(",")).apply()
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/PinnedOrder.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/PinnedOrder.kt
+new file mode 100644
+index 0000000..a19ab0c
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/PinnedOrder.kt
+@@ -0,0 +1,36 @@
++package org.mozilla.fenix.home.topsites
++
++import mozilla.components.feature.top.sites.TopSite
++
++/** Use only Room IDs from the active profile. Keep provider and history slots untouched. */
++internal object PinnedOrder {
++    fun id(site: TopSite): Long? = when (site) {
++        is TopSite.Pinned, is TopSite.DefaultPinned -> site.id
++        else -> null
++    }
++
++    fun decode(encoded: String?): List<Long> = encoded.orEmpty().split(',')
++        .mapNotNull { it.toLongOrNull()?.takeIf { id -> id > 0 } }.distinct()
++
++    fun arrange(sites: List<TopSite>, ids: List<Long>): List<TopSite> {
++        if (ids.isEmpty() || sites.size < 2) return sites
++        val ranks = ids.withIndex().associate { it.value to it.index }
++        val ordered = sites.filter { id(it) != null }.sortedBy { ranks[id(it)] ?: Int.MAX_VALUE }.iterator()
++        return sites.map { if (id(it) == null) it else ordered.next() }
++    }
++
++    fun move(ids: List<Long>, source: Long, target: Long): List<Long> {
++        if (source == target) return ids
++        val from = ids.indexOf(source)
++        val to = ids.indexOf(target)
++        if (from < 0 || to < 0) return ids
++        return ids.toMutableList().apply { add(to, removeAt(from)) }
++    }
++
++    /** Backup addresses can have different database IDs after import. */
++    fun restored(current: List<TopSite>, links: List<String>): List<Long> {
++        val byUrl = current.filter { id(it) != null }.associateBy { it.url }
++        val imported = links.mapNotNull { url -> byUrl[url]?.let(::id) }
++        return (imported + current.mapNotNull(::id)).distinct()
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
+index d955d4c..5e1bd47 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
+@@ -4,16 +4,13 @@
+ 
+ package org.mozilla.fenix.home.topsites
+ 
+-import android.content.SharedPreferences
++import androidx.compose.foundation.background
+ import androidx.compose.foundation.combinedClickable
+ import androidx.compose.foundation.lazy.LazyColumn
+ import androidx.compose.foundation.lazy.itemsIndexed
+ import androidx.compose.foundation.layout.heightIn
+-import androidx.compose.runtime.produceState
+-import kotlinx.coroutines.Dispatchers
+-import kotlinx.coroutines.channels.Channel
+-import kotlinx.coroutines.withContext
+-import androidx.compose.ui.platform.LocalContext
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.runtime.collectAsState
+ import androidx.compose.foundation.interaction.MutableInteractionSource
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+@@ -183,78 +180,139 @@ fun TopSites(
+                 .testTag(TopSitesTestTag.TOP_SITES)
+                 .padding(horizontal = horizontalMargin)
+     ) {
+-        val app = LocalContext.current.applicationContext
+-        val listMode by produceState(initialValue = false, key1 = app) {
+-            // A cold SharedPreferences read can block. Neither composition nor the listener reads disk.
+-            withContext(Dispatchers.IO) {
+-                val prefs = app.getSharedPreferences("black_tools", 0)
+-                val changes = Channel<Unit>(Channel.CONFLATED)
+-                val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+-                    if (key == null || key == "list") changes.trySend(Unit)
+-                }
+-                prefs.registerOnSharedPreferenceChangeListener(listener)
+-                try {
+-                    changes.trySend(Unit)
+-                    for (ignored in changes) value = prefs.getBoolean("list", false)
+-                } finally {
+-                    prefs.unregisterOnSharedPreferenceChangeListener(listener)
+-                    changes.close()
+-                }
+-            }
+-        }
+-        if (listMode) {
+-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
+-                item {
+-                    TextButton(onClick = onAddShortcutClicked, modifier = Modifier.fillMaxWidth()) {
+-                        Text(stringResource(R.string.homepage_shortcuts_add_shortcut), color = topSiteColors.titleTextColor)
+-                    }
+-                }
+-                itemsIndexed(topSites) { index, site ->
+-                    val menu = getMenuItems(
+-                        topSite = site,
+-                        onOpenInPrivateTabClicked = onOpenInPrivateTabClicked,
+-                        onEditTopSiteClicked = onEditTopSiteClicked,
+-                        onRemoveTopSiteClicked = onRemoveTopSiteClicked,
+-                        onSettingsClicked = onSettingsClicked,
+-                        onSponsorPrivacyClicked = onSponsorPrivacyClicked,
+-                    )
+-                    var expanded by remember(site) { mutableStateOf(false) }
+-                    val domain = remember(site.url) { android.net.Uri.parse(site.url).host.orEmpty() }
+-                    Box(Modifier.fillMaxWidth()) {
+-                        Column(
+-                            Modifier.fillMaxWidth().heightIn(min = 56.dp)
+-                                .combinedClickable(
+-                                    onClick = { onTopSiteClick(site) },
+-                                    onLongClick = {
+-                                        onTopSiteLongClick(site)
+-                                        expanded = true
+-                                    },
+-                                )
+-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+-                            verticalArrangement = Arrangement.Center,
++        val layout by BlackHome.layout.collectAsState()
++        val mode = layout
++        if (mode == null && !androidx.compose.ui.platform.LocalInspectionMode.current) return@BoxWithConstraints
++        val sites = remember(topSites, mode?.ids) { PinnedOrder.arrange(topSites, mode?.ids.orEmpty()) }
++        if (mode?.list == true) {
++            val ids = remember(sites) { sites.mapNotNull(PinnedOrder::id) }
++            var editing by remember { mutableStateOf(false) }
++            var picked by remember { mutableStateOf<Long?>(null) }
++            val arranging = editing && ids.size >= 2
++            val selected = picked?.takeIf { it in ids }
++            val color = topSiteColors.titleTextColor
++            Column(Modifier.fillMaxWidth()) {
++                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++                    if (arranging) {
++                        androidx.compose.material3.TextButton(
++                            onClick = { BlackHome.save(emptyList()); picked = null },
++                            modifier = Modifier.weight(1f),
++                        ) { Text(stringResource(R.string.black_reset_order), color = color, fontSize = 13.sp) }
++                    } else {
++                        androidx.compose.material3.TextButton(
++                            onClick = onAddShortcutClicked, modifier = Modifier.weight(1f),
+                         ) {
+                             Text(
+-                                text = site.title?.takeIf { it.isNotBlank() } ?: domain.ifEmpty { site.url },
+-                                maxLines = 1,
+-                                overflow = TextOverflow.Ellipsis,
+-                                color = topSiteColors.titleTextColor,
+-                                fontWeight = FontWeight.Medium,
+-                                fontSize = 16.sp,
++                                stringResource(R.string.homepage_shortcuts_add_shortcut),
++                                color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp,
+                             )
+-                            val suffix = if (site is TopSite.Provided) "  ·  " + stringResource(R.string.top_sites_sponsored_label) else ""
++                        }
++                    }
++                    if (ids.size >= 2) {
++                        androidx.compose.material3.TextButton(onClick = { editing = !editing; picked = null }) {
++                            if (!arranging) {
++                                Icon(painterResource(iconsR.drawable.mozac_ic_sort_24), null, Modifier.size(18.dp), tint = color)
++                                Spacer(Modifier.width(6.dp))
++                            }
+                             Text(
+-                                text = domain + suffix,
+-                                maxLines = 1,
+-                                overflow = TextOverflow.Ellipsis,
+-                                color = topSiteColors.titleTextColor.copy(alpha = 0.72f),
+-                                fontSize = 13.sp,
++                                stringResource(if (arranging) R.string.black_done else R.string.black_order),
++                                color = color, fontSize = 14.sp,
+                             )
+                         }
+-                        ShortcutActions(menu, expanded) { expanded = false }
+                     }
+-                    LaunchedEffect(site) {
+-                        onTopSitesItemBound()
+-                        if (site is TopSite.Provided) onTopSiteImpression(site, index)
++                }
++                if (arranging) {
++                    Text(
++                        stringResource(if (selected == null) R.string.black_order_pick else R.string.black_order_drop),
++                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
++                        fontSize = 12.sp, lineHeight = 16.sp, color = color.copy(alpha = 0.85f),
++                    )
++                }
++                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 336.dp)) {
++                    itemsIndexed(
++                        items = sites,
++                        key = { index, site -> PinnedOrder.id(site)?.let { "p:$it" } ?: "other:$index" },
++                    ) { index, site ->
++                        val id = PinnedOrder.id(site)
++                        val position = if (arranging && id != null) ids.indexOf(id) else -1
++                        val chosen = id != null && id == selected
++                        var expanded by remember(site) { mutableStateOf(false) }
++                        val domain = remember(site.url) { android.net.Uri.parse(site.url).host.orEmpty() }
++                        val label = site.title?.takeIf { it.isNotBlank() } ?: domain.ifEmpty { site.url }
++                        val foreground = if (arranging && id == null) color.copy(alpha = 0.55f) else color
++                        Box(Modifier.fillMaxWidth()) {
++                            Row(
++                                Modifier.fillMaxWidth().heightIn(min = 48.dp)
++                                    .background(
++                                        if (chosen) color.copy(alpha = 0.16f) else Color.Transparent,
++                                        RoundedCornerShape(8.dp),
++                                    )
++                                    .combinedClickable(
++                                        enabled = !arranging || id != null,
++                                        onClick = {
++                                            if (!arranging) {
++                                                onTopSiteClick(site)
++                                            } else if (id != null) {
++                                                if (selected == null) {
++                                                    picked = id
++                                                } else {
++                                                    BlackHome.save(PinnedOrder.move(ids, selected, id))
++                                                    picked = null
++                                                }
++                                            }
++                                        },
++                                        onLongClick = if (arranging) null else ({
++                                            onTopSiteLongClick(site)
++                                            expanded = true
++                                        }),
++                                    )
++                                    .padding(start = 8.dp, end = 4.dp),
++                                verticalAlignment = Alignment.CenterVertically,
++                            ) {
++                                Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
++                                    TopSiteFavicon(topSite = site, faviconSize = 22.dp)
++                                }
++                                Spacer(Modifier.width(10.dp))
++                                Column(Modifier.weight(1f).padding(vertical = 3.dp)) {
++                                    Text(
++                                        text = label, maxLines = 1, overflow = TextOverflow.Ellipsis,
++                                        color = foreground, fontWeight = FontWeight.Medium,
++                                        fontSize = 14.sp, lineHeight = 18.sp,
++                                    )
++                                    val suffix = if (site is TopSite.Provided) {
++                                        " · " + stringResource(R.string.top_sites_sponsored_label)
++                                    } else ""
++                                    if (suffix.isNotEmpty() || (domain.isNotEmpty() && !domain.equals(label, true))) {
++                                        Text(
++                                            text = domain + suffix, maxLines = 1, overflow = TextOverflow.Ellipsis,
++                                            color = foreground.copy(alpha = 0.72f),
++                                            fontSize = 12.sp, lineHeight = 15.sp,
++                                        )
++                                    }
++                                }
++                                if (arranging && id != null) {
++                                    OrderArrow(true, position > 0, color) {
++                                        BlackHome.save(PinnedOrder.move(ids, id, ids[position - 1]))
++                                        picked = null
++                                    }
++                                    OrderArrow(false, position in 0 until ids.lastIndex, color) {
++                                        BlackHome.save(PinnedOrder.move(ids, id, ids[position + 1]))
++                                        picked = null
++                                    }
++                                }
++                            }
++                            if (expanded && !arranging) {
++                                val menu = getMenuItems(
++                                    site, onOpenInPrivateTabClicked, onEditTopSiteClicked,
++                                    onRemoveTopSiteClicked, onSettingsClicked, onSponsorPrivacyClicked,
++                                )
++                                ShortcutActions(menu, true) { expanded = false }
++                            }
++                        }
++                        LaunchedEffect(site) {
++                            onTopSitesItemBound()
++                            if (site is TopSite.Provided) onTopSiteImpression(site, index)
++                        }
+                     }
+                 }
+             }
+@@ -263,17 +321,17 @@ fun TopSites(
+         val columns = remember(maxWidth) { calculateTopSitesRowLayout(maxWidth).columns }
+         val collapsedCount = collapsedTopSitesCount(columns)
+ 
+-        val hasHiddenShortcuts = topSites.size > collapsedCount
+-        val hasHiddenAddShortcut = topSites.size >= collapsedCount
++        val hasHiddenShortcuts = sites.size > collapsedCount
++        val hasHiddenAddShortcut = sites.size >= collapsedCount
+ 
+         Column(
+             modifier = Modifier.fillMaxWidth(),
+             horizontalAlignment = Alignment.CenterHorizontally,
+         ) {
+             Shortcuts(
+-                topSites = if (isExpanded) topSites else topSites.take(collapsedCount),
++                topSites = if (isExpanded) sites else sites.take(collapsedCount),
+                 topSiteColors = topSiteColors,
+-                showAddShortcut = isExpanded || topSites.size < collapsedCount,
++                showAddShortcut = isExpanded || sites.size < collapsedCount,
+                 scrollable = false,
+                 menuItems = { topSite ->
+                     getMenuItems(
+@@ -305,6 +363,17 @@ fun TopSites(
+     }
+ }
+ 
++@Composable
++private fun OrderArrow(up: Boolean, enabled: Boolean, color: Color, move: () -> Unit) {
++    androidx.compose.material3.IconButton(onClick = move, enabled = enabled) {
++        Icon(
++            painterResource(if (up) iconsR.drawable.mozac_ic_chevron_up_24 else iconsR.drawable.mozac_ic_chevron_down_24),
++            contentDescription = stringResource(if (up) R.string.black_move_up else R.string.black_move_down),
++            tint = color.copy(alpha = if (enabled) 1f else 0.25f),
++        )
++    }
++}
++
+ @Composable
+ @Suppress("Deprecation")
+ private fun ShortcutActions(items: List<MenuItem>, expanded: Boolean, dismiss: () -> Unit) {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+index bbb43fb..1f36bbb 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+@@ -21,6 +21,8 @@ import kotlinx.coroutines.withContext
+ import mozilla.components.feature.top.sites.TopSite
+ import org.mozilla.fenix.R
+ import org.mozilla.fenix.ext.components
++import org.mozilla.fenix.home.topsites.BlackHome
++import org.mozilla.fenix.home.topsites.PinnedOrder
+ 
+ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+     private val create = host.registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
+@@ -377,9 +379,11 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             val seen = core.pinnedSiteStorage.getPinnedSites().map { it.url }.toMutableSet()
+             val added = entries.filter { seen.add(it.second) }
+             if (added.isNotEmpty()) core.topSitesStorage.addTopSites(added, isDefault = false)
++            val all = PinnedOrder.arrange(core.pinnedSiteStorage.getPinnedSites(), BlackHome.readForBackup(app))
++            BlackHome.restore(app, PinnedOrder.restored(all, entries.map { it.second }))
+             return added.size
+         }
+-        val sites = core.pinnedSiteStorage.getPinnedSites()
++        val sites = PinnedOrder.arrange(core.pinnedSiteStorage.getPinnedSites(), BlackHome.readForBackup(app))
+             .filter { it is TopSite.Pinned || it is TopSite.DefaultPinned }
+             .map { (it.title ?: "") to it.url }
+         val data = ShortcutArchive.encode(sites, pass)
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index 825df92..b6cb22f 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -40,7 +40,6 @@
+     <string name="black_links_ok">تعداد لینک‌ها: %1$d</string>
+     <string name="black_links_fail">رمز، فایل و لینک‌ها را بررسی کنید. حداکثر ۲۰۰۰ لینک وب در هر فایل.</string>
+     <string name="black_list">نمایش فهرستی میانبرهای صفحهٔ اصلی</string>
+-    <string name="black_list_note">عنوان و دامنه را بدون تصویر نشان می‌دهد. برای گزینه‌ها، انگشت را روی ردیف نگه دارید.</string>
+     <string name="black_pin_export">پشتیبان میانبرهای صفحهٔ اصلی گوشی</string>
+     <string name="black_pin_import">بازیابی میانبرهای صفحهٔ اصلی گوشی</string>
+     <string name="black_pin_note">عنوان و آدرس‌های وب سنجاق‌شده با همین نصب ذخیره می‌شوند. رمز حداقل ۱۰ نویسه باشد. آدرس‌ها ممکن است اطلاعات حساس داشته باشند.</string>
+@@ -80,4 +79,12 @@
+     <string name="black_options_note">منطقهٔ زمانی، نمای فهرستی و سه تنظیم دانلود ذخیره می‌شوند. رمز حداقل ۱۰ نویسه باشد. کوکی‌ها و حساب‌ها ذخیره نمی‌شوند.</string>
+     <string name="black_options_confirm">تنظیمات این پروفایل جایگزین شوند؟ سپس مرورگر را دوباره اجرا کنید.\n\nمنطقهٔ زمانی — %1$s\nنمایش فهرستی — %2$s\nدانلود هم‌زمان — %3$d\nبخش‌های هر فایل — %4$d\nفقط وای‌فای — %5$s</string>
+     <string name="black_keep">ادامهٔ نگهداری فایل</string>
++    <string name="black_list_note">نمای فشرده با آیکون کوچک و دامنهٔ سایت. برای جابه‌جایی میانبرهای سنجاق‌شده، ترتیب را بزنید.</string>
++    <string name="black_order">ترتیب</string>
++    <string name="black_done">انجام شد</string>
++    <string name="black_move_up">انتقال به بالا</string>
++    <string name="black_move_down">انتقال به پایین</string>
++    <string name="black_reset_order">ترتیب اولیه</string>
++    <string name="black_order_pick">میانبر سنجاق‌شده را انتخاب کنید و سپس جای جدیدش را بزنید.</string>
++    <string name="black_order_drop">جای جدید را بزنید یا از پیکان‌ها استفاده کنید.</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index 86448e6..057f2da 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -40,7 +40,6 @@
+     <string name="black_links_ok">Links processed: %1$d</string>
+     <string name="black_links_fail">Check your password, file and links. Up to 2000 web links per archive.</string>
+     <string name="black_list">Show homepage shortcuts as a list</string>
+-    <string name="black_list_note">Show titles and domains without images. Press and hold for options.</string>
+     <string name="black_pin_export">Back up phone home screen links</string>
+     <string name="black_pin_import">Restore phone home screen links</string>
+     <string name="black_pin_note">Save the titles and web addresses pinned by this installation. Use at least 10 characters. Addresses may contain sensitive information.</string>
+@@ -80,4 +79,12 @@
+     <string name="black_options_note">Save time zone, list view and three download options. Use 10 or more characters. Cookies and accounts are excluded.</string>
+     <string name="black_options_confirm">Replace these preferences for this profile? Restart the browser afterwards.\n\nTime zone — %1$s\nList view — %2$s\nSimultaneous downloads — %3$d\nParts per file — %4$d\nWi-Fi only — %5$s</string>
+     <string name="black_keep">Keep download</string>
++    <string name="black_list_note">Compact rows show a small site icon and the domain. Use Reorder to move pinned shortcuts.</string>
++    <string name="black_order">Reorder</string>
++    <string name="black_done">Done</string>
++    <string name="black_move_up">Move up</string>
++    <string name="black_move_down">Move down</string>
++    <string name="black_reset_order">Reset order</string>
++    <string name="black_order_pick">Select a pinned shortcut, then tap its new position.</string>
++    <string name="black_order_drop">Tap a destination or use the arrows.</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/topsites/PinnedOrderTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/topsites/PinnedOrderTest.kt
+new file mode 100644
+index 0000000..1137985
+--- /dev/null
++++ b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/topsites/PinnedOrderTest.kt
+@@ -0,0 +1,52 @@
++package org.mozilla.fenix.home.topsites
++
++import mozilla.components.feature.top.sites.TopSite
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class PinnedOrderTest {
++    private val a = TopSite.Pinned(1L, "a", "https://a.org/", 1L)
++    private val b = TopSite.DefaultPinned(2L, "b", "https://b.org/", 2L)
++    private val c = a.copy(id = 3L, url = "https://c.org/")
++    private val ids = listOf(1L, 2L, 3L)
++
++    @Test fun moveInBothDirections() {
++        assertEquals(listOf(2L, 3L, 1L), PinnedOrder.move(ids, 1, 3))
++        assertEquals(listOf(3L, 1L, 2L), PinnedOrder.move(ids, 3, 1))
++    }
++
++    @Test fun ignoreStalePositions() {
++        assertEquals(ids, PinnedOrder.move(ids, 1, 1))
++        assertEquals(ids, PinnedOrder.move(ids, 1, 9))
++        assertEquals(ids, PinnedOrder.move(ids, 9, 1))
++    }
++
++    @Test fun historyKeepsItsSlotEvenWithMatchingId() {
++        val history = TopSite.Frecent(1L, "h", "https://other.example/", 4L)
++        assertEquals(listOf(b, history, a), PinnedOrder.arrange(listOf(a, history, b), listOf(2L, 1L)))
++    }
++
++    @Test fun editedSiteKeepsPositionAndNewSiteFollows() {
++        val edited = b.copy(title = "renamed", url = "https://b.example/")
++        assertEquals(listOf(edited, a, c), PinnedOrder.arrange(listOf(c, a, edited), listOf(2L, 8L, 1L)))
++    }
++
++    @Test fun decodeUntrustedData() {
++        assertEquals(listOf(3L, 1L), PinnedOrder.decode("3,3,x,-2,0,1"))
++        assertEquals(emptyList<Long>(), PinnedOrder.decode(null))
++    }
++
++    @Test fun restoreRemapsUrlsAndKeepsLocalAdditions() {
++        val current = listOf(a.copy(id = 9L), b.copy(id = 4L), c.copy(id = 8L))
++        assertEquals(listOf(8L, 9L, 4L), PinnedOrder.restored(current, listOf(c.url, a.url, a.url, "missing")))
++    }
++
++    @Test fun moveLastToFirstAmongTwoThousandPins() {
++        val all = (1L..2000L).toList()
++        val moved = PinnedOrder.move(all, 2000, 1)
++        val result = PinnedOrder.arrange(all.map { a.copy(id = it) }, moved)
++        assertEquals(2000L, result.first().id)
++        assertEquals(all.toSet(), result.map { it.id }.toSet())
++        assertEquals(moved, result.map { it.id })
++    }
++}

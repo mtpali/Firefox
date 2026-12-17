@@ -10,7 +10,7 @@ from verify_black import inspect
 
 
 def four(apk, version=4):
-    verify(apk, b"BlackRanges;" if version == 5 else b"BlackTail;")
+    verify(apk, b"BlackRanges;" if version >= 5 else b"BlackTail;")
     tools = Path(os.environ["ANDROID_HOME"]) / "build-tools/37.0.0"
     def dump(*args):
         return subprocess.check_output([tools / "aapt2", "dump", *args, apk], text=True)

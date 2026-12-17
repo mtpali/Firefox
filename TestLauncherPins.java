@@ -8,7 +8,7 @@ import org.mozilla.fenix.settings.LauncherPins;
 import static org.mockito.Mockito.*;
 
 public class TestLauncherPins {
-    static final String APP = "com.firefoxblack.browser.v5.debug";
+    static final String APP = "com.firefoxblack.browser.v6.debug";
     static ShortcutInfo pin(String owner, String id, String address, boolean enabled, boolean website) {
         var intent = mock(Intent.class);
         when(intent.getAction()).thenReturn(Intent.ACTION_VIEW);

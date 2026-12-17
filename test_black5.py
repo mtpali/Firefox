@@ -13,10 +13,12 @@ DOWNLOADS = TREE / "mobile/android/android-components/components/feature/downloa
 class BlackFiveTest(unittest.TestCase):
     def test_strict_home_read(self):
         src = (JAVA / "home/topsites/TopSites.kt").read_text()
-        io = src.split("val listMode by produceState", 1)[1].split("if (listMode)", 1)[0]
+        self.assertNotIn("getSharedPreferences", src)
+        self.assertIn("BlackHome.layout.collectAsState()", src)
+        io = (JAVA / "home/topsites/BlackHome.kt").read_text().split("fun save(", 1)[0]
         self.assertIn("withContext(Dispatchers.IO)", io)
         self.assertLess(io.index("withContext(Dispatchers.IO)"), io.index("getSharedPreferences"))
-        self.assertEqual(src.count('getBoolean("list"'), 1)
+        self.assertEqual(io.count('getBoolean("list"'), 1)
         self.assertIn("unregisterOnSharedPreferenceChangeListener", io)
         self.assertNotIn("allowThreadDiskReads", src)
         self.assertIn("components.strictMode.enableStrictMode(true)", (JAVA / "FenixApplication.kt").read_text())

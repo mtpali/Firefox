@@ -1,0 +1,386 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index c945b92..89f25c0 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -50,11 +50,11 @@ android {
+             arg("room.schemaLocation", "$projectDir/schemas".toString())
+         }
+ 
+-        applicationId "com.firefoxblack.browser.v5"
++        applicationId "com.firefoxblack.browser.v6"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+-        versionCode 5
+-        versionName "162.0.1-black.5"
++        versionCode 6
++        versionName "162.0.1-black.6"
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         testInstrumentationRunnerArguments clearPackageData: 'true'
+@@ -70,7 +70,7 @@ android {
+         // This should be the base URL used to call the AMO API.
+         buildConfigField "String", "AMO_SERVER_URL", "\"https://services.addons.mozilla.org\""
+ 
+-        def deepLinkSchemeValue = secondBlackProfile ? "firefoxblack-five-second" : "firefoxblack-five"
++        def deepLinkSchemeValue = secondBlackProfile ? "firefoxblack-six-second" : "firefoxblack-six"
+         buildConfigField "String", "DEEP_LINK_SCHEME", "\"$deepLinkSchemeValue\""
+ 
+         manifestPlaceholders = [
+diff --git a/mobile/android/fenix/app/src/main/AndroidManifest.xml b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+index 1b8d2b0..73ff7dc 100644
+--- a/mobile/android/fenix/app/src/main/AndroidManifest.xml
++++ b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+@@ -7,8 +7,8 @@
+     xmlns:tools="http://schemas.android.com/tools">
+ 
+     <queries>
+-        <package android:name="com.firefoxblack.browser.v5.debug" />
+-        <package android:name="com.firefoxblack.browser.v5.second.debug" />
++        <package android:name="com.firefoxblack.browser.v6.debug" />
++        <package android:name="com.firefoxblack.browser.v6.second.debug" />
+     </queries>
+ 
+     <uses-permission android:name="android.permission.INTERNET" />
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+index 0e7e376..bbb43fb 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+@@ -55,24 +55,28 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+     private val prefs get() = context.components.settings.preferences
+ 
+     fun install() {
+-        val app = context.applicationContext
+         val screen = host.preferenceScreen
+-        host.lifecycleScope.launch {
+-            withContext(Dispatchers.IO) {
+-                app.getSharedPreferences("black_tools", 0).contains("list")
+-                app.components.settings.preferences.contains(FPP)
++        val category = PreferenceCategory(context).apply {
++            setTitle(R.string.app_name)
++            order = -100
++        }
++        // Attach the five lightweight headers before the adapter takes its first snapshot.
++        screen.addPreference(category)
++        val app = context.applicationContext
++        BlackGroups(category) { group, section ->
++            host.lifecycleScope.launch {
++                if (section == R.string.black_group_browser || section == R.string.black_group_downloads) {
++                    withContext(Dispatchers.IO) {
++                        app.getSharedPreferences("black_tools", 0).contains("list")
++                        if (section == R.string.black_group_browser) app.components.settings.preferences.contains(FPP)
++                    }
++                }
++                if (host.isAdded && host.preferenceScreen === screen) installSection(group, section)
+             }
+-            if (host.isAdded && host.preferenceScreen === screen) installLoaded()
+         }
+     }
+ 
+-    private fun installLoaded() {
+-        val category = PreferenceCategory(context).apply {
+-            title = "Firefox Black"
+-            order = -100
+-        }
+-        host.preferenceScreen.addPreference(category)
+-        val group = BlackGroups(category)
++    private fun installSection(group: BlackGroups, section: Int) {
+         fun option(title: Int, action: () -> Unit): Preference {
+             val row = Preference(context)
+             row.setTitle(title)
+@@ -81,59 +85,67 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             group.add(row, title)
+             return row
+         }
+-        val agent = option(R.string.black_agent) { chooseAgent() }
+-        agent.setSummary(R.string.black_agent_note)
+-        val privacy = SwitchPreferenceCompat(context)
+-        privacy.isPersistent = false
+-        privacy.isIconSpaceReserved = false
+-        privacy.setTitle(R.string.black_fpp)
+-        privacy.setSummary(R.string.black_fpp_note)
+-        privacy.isChecked = prefs.getBoolean(FPP, false)
+-        privacy.setOnPreferenceChangeListener { _, value ->
+-            val enable = value as Boolean
+-            prefs.edit().putBoolean(FPP, enable).apply()
+-            val engine = context.components.core.engine.settings
+-            if (enable) {
+-                engine.fingerprintingProtection = true
+-                engine.fingerprintingProtectionPrivateBrowsing = true
++        if (section == R.string.black_group_browser) {
++            val agent = option(R.string.black_agent) { chooseAgent() }
++            agent.setSummary(R.string.black_agent_note)
++            val privacy = SwitchPreferenceCompat(context)
++            privacy.isPersistent = false
++            privacy.isIconSpaceReserved = false
++            privacy.setTitle(R.string.black_fpp)
++            privacy.setSummary(R.string.black_fpp_note)
++            privacy.isChecked = prefs.getBoolean(FPP, false)
++            privacy.setOnPreferenceChangeListener { _, value ->
++                val enable = value as Boolean
++                prefs.edit().putBoolean(FPP, enable).apply()
++                val engine = context.components.core.engine.settings
++                if (enable) {
++                    engine.fingerprintingProtection = true
++                    engine.fingerprintingProtectionPrivateBrowsing = true
++                }
++                message(R.string.black_restart)
++                true
+             }
+-            message(R.string.black_restart)
+-            true
++            group.add(privacy, R.string.black_fpp)
+         }
+-        group.add(privacy, R.string.black_fpp)
+-        BlackTools(host, group).install()
+-        option(R.string.black_options_save) { if (!busy) saveOptions.launch("settings.fblack") }
+-            .setSummary(R.string.black_options_note)
+-        option(R.string.black_options_load) { if (!busy) restoreOptions.launch(arrayOf("*/*")) }
+-            .setSummary(R.string.black_options_note)
+-        option(R.string.black_pin_export) {
+-            if (!busy) {
+-                val app = context.applicationContext
+-                busy = true
+-                host.lifecycleScope.launch {
+-                    try {
+-                        val count = withContext(Dispatchers.IO) { LauncherPins.current(app).size }
+-                        if (host.isResumed) {
+-                            if (count == 0) message(R.string.black_pin_none) else exportPins.launch("phone-home.fblack")
++        if (section == R.string.black_group_phone) {
++            option(R.string.black_pin_export) {
++                if (!busy) {
++                    val app = context.applicationContext
++                    busy = true
++                    host.lifecycleScope.launch {
++                        try {
++                            val count = withContext(Dispatchers.IO) { LauncherPins.current(app).size }
++                            if (host.isResumed) {
++                                if (count == 0) message(R.string.black_pin_none) else exportPins.launch("phone-home.fblack")
++                            }
++                        } catch (cancel: CancellationException) {
++                            throw cancel
++                        } catch (_: Exception) {
++                            if (host.isAdded) message(R.string.black_pin_fail)
++                        } finally {
++                            busy = false
+                         }
+-                    } catch (cancel: CancellationException) {
+-                        throw cancel
+-                    } catch (_: Exception) {
+-                        if (host.isAdded) message(R.string.black_pin_fail)
+-                    } finally {
+-                        busy = false
+                     }
+                 }
+-            }
+-        }.setSummary(R.string.black_pin_note)
+-        option(R.string.black_pin_import) { if (!busy) importPins.launch(arrayOf("*/*")) }
+-            .setSummary(R.string.black_pin_restore_note)
+-        option(R.string.black_pin_migrate) { if (!busy) migratePins.launch(arrayOf("*/*")) }
+-            .setSummary(R.string.black_migrate_note)
+-        option(R.string.black_links) { if (!busy) exportLinks.launch("links.fblack") }
+-        option(R.string.black_restore_links) { if (!busy) importLinks.launch(arrayOf("*/*")) }
+-        option(R.string.black_export) { if (!busy) create.launch("shortcuts.fblack") }
+-        option(R.string.black_import) { if (!busy) open.launch(arrayOf("*/*")) }
++            }.setSummary(R.string.black_pin_note)
++            option(R.string.black_pin_import) { if (!busy) importPins.launch(arrayOf("*/*")) }
++                .setSummary(R.string.black_pin_restore_note)
++            option(R.string.black_pin_migrate) { if (!busy) migratePins.launch(arrayOf("*/*")) }
++                .setSummary(R.string.black_migrate_note)
++            return
++        }
++        if (section == R.string.black_group_backup) {
++            option(R.string.black_options_save) { if (!busy) saveOptions.launch("settings.fblack") }
++                .setSummary(R.string.black_options_note)
++            option(R.string.black_options_load) { if (!busy) restoreOptions.launch(arrayOf("*/*")) }
++                .setSummary(R.string.black_options_note)
++            option(R.string.black_links) { if (!busy) exportLinks.launch("links.fblack") }
++            option(R.string.black_restore_links) { if (!busy) importLinks.launch(arrayOf("*/*")) }
++            option(R.string.black_export) { if (!busy) create.launch("shortcuts.fblack") }
++            option(R.string.black_import) { if (!busy) open.launch(arrayOf("*/*")) }
++            return
++        }
++        BlackTools(host, group).install(section)
+     }
+ 
+     private fun chooseAgent() {
+@@ -324,7 +336,7 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         val mobile = mozilla.appservices.places.BookmarkRoot.Mobile.id
+         if (restore) {
+             val entries = requireNotNull(resolver.openInputStream(uri)).use { ShortcutArchive.decode(it, pass) }
+-            val folder = storage.addFolder(mobile, "Firefox Black " + java.time.LocalDate.now()).getOrThrow()
++            val folder = storage.addFolder(mobile, app.getString(R.string.app_name) + " " + java.time.LocalDate.now()).getOrThrow()
+             try {
+                 for ((title, url) in entries) {
+                     storage.addItem(folder, url, title.ifBlank { url }, null).getOrThrow()
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
+index 73f8c50..e13d417 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
+@@ -16,7 +16,7 @@ import org.mozilla.fenix.ext.components
+ 
+ internal class BlackTools(private val host: PreferenceFragmentCompat, private val group: BlackGroups) {
+     private val context get() = host.requireContext()
+-    private val prefs = context.applicationContext.getSharedPreferences("black_tools", 0)
++    private val prefs by lazy { context.applicationContext.getSharedPreferences("black_tools", 0) }
+     private val core get() = context.components.core
+     private val tabs get() = context.components.useCases.tabsUseCases
+     private fun dialog(title: Int) = MaterialAlertDialogBuilder(context).setTitle(title)
+@@ -56,26 +56,30 @@ internal class BlackTools(private val host: PreferenceFragmentCompat, private va
+         }
+     }
+ 
+-    fun install() {
+-        row(R.string.black_profiles, org.mozilla.fenix.black.BlackProfiles.label(context)) {
+-            org.mozilla.fenix.black.BlackProfiles.show(host)
+-        }
+-        row(R.string.black_spaces, context.getString(R.string.black_spaces_note)) { spaces() }
+-        val system = context.getString(R.string.black_default)
+-        row(R.string.black_timezone, prefs.getString("zone", null) ?: system) { entry ->
+-            val zones = listOf(system, "UTC") + TimeZone.getAvailableIDs().filter { "/" in it }.sorted()
+-            dialog(R.string.black_timezone).setItems(zones.toTypedArray()) { _, i ->
+-                prefs.edit().putString("zone", zones[i].takeIf { i > 0 }).apply()
+-                entry.summary = zones[i]
+-                toast(R.string.black_restart)
+-            }.show()
+-        }
+-        toggle("list", R.string.black_list, R.string.black_list_note)
+-        number("parallel", R.string.black_parallel, (1..4).toList(), 2)
+-        number("parts", R.string.black_parts, listOf(1, 2, 4, 8), 8)
+-        toggle("wifi", R.string.black_wifi, R.string.black_wifi_note)
+-        row(R.string.black_forms, context.getString(R.string.black_forms_note)) {
+-            dialog(R.string.black_forms).setMessage(R.string.black_forms_note).setPositiveButton(android.R.string.ok, null).show()
++    fun install(section: Int) {
++        if (section == R.string.black_group_profiles) {
++            row(R.string.black_profiles, org.mozilla.fenix.black.BlackProfiles.label(context)) {
++                org.mozilla.fenix.black.BlackProfiles.show(host)
++            }
++            row(R.string.black_spaces, context.getString(R.string.black_spaces_note)) { spaces() }
++        } else if (section == R.string.black_group_downloads) {
++            number("parallel", R.string.black_parallel, (1..4).toList(), 2)
++            number("parts", R.string.black_parts, listOf(1, 2, 4, 8), 8)
++            toggle("wifi", R.string.black_wifi, R.string.black_wifi_note)
++        } else if (section == R.string.black_group_browser) {
++            val system = context.getString(R.string.black_default)
++            row(R.string.black_timezone, prefs.getString("zone", null) ?: system) { entry ->
++                val zones = listOf(system, "UTC") + TimeZone.getAvailableIDs().filter { "/" in it }.sorted()
++                dialog(R.string.black_timezone).setItems(zones.toTypedArray()) { _, i ->
++                    prefs.edit().putString("zone", zones[i].takeIf { i > 0 }).apply()
++                    entry.summary = zones[i]
++                    toast(R.string.black_restart)
++                }.show()
++            }
++            toggle("list", R.string.black_list, R.string.black_list_note)
++            row(R.string.black_forms, context.getString(R.string.black_forms_note)) {
++                dialog(R.string.black_forms).setMessage(R.string.black_forms_note).setPositiveButton(android.R.string.ok, null).show()
++            }
+         }
+     }
+ 
+@@ -149,7 +153,11 @@ internal class BlackTools(private val host: PreferenceFragmentCompat, private va
+ }
+ 
+ /** The section rows remain visible. At most one group of children is expanded. */
+-internal class BlackGroups(private val parent: PreferenceCategory) {
++internal class BlackGroups(
++    private val parent: PreferenceCategory,
++    private val load: (BlackGroups, Int) -> Unit,
++) {
++    private val requested = mutableSetOf<Int>()
+     private val sections = listOf(
+         R.string.black_group_profiles, R.string.black_group_downloads, R.string.black_group_browser,
+         R.string.black_group_phone, R.string.black_group_backup,
+@@ -166,10 +174,12 @@ internal class BlackGroups(private val parent: PreferenceCategory) {
+                 setOnPreferenceClickListener {
+                     expanded = title.takeUnless { expanded == title }
+                     refresh()
++                    if (expanded == title && requested.add(title)) load(this@BlackGroups, title)
+                     true
+                 }
+             }
+             headers[title] = header
++            if (title == R.string.black_group_downloads) header.setSummary(R.string.black_parts_note)
+             parent.addPreference(header)
+         }
+         refresh()
+@@ -180,9 +190,6 @@ internal class BlackGroups(private val parent: PreferenceCategory) {
+         for ((key, header) in headers) {
+             val open = expanded == key
+             header.title = (if (open) "−  " else "+  ") + context.getString(key)
+-            if (key == R.string.black_group_downloads) {
+-                header.summary = context.getString(R.string.black_parts_note)
+-            }
+             children[key]?.forEach { it.isVisible = open }
+         }
+     }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
+index 89aef10..f2f8736 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
+@@ -233,6 +233,8 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+ 
+     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+         super.onViewCreated(view, savedInstanceState)
++        // Avoid animating every preference when switching a group.
++        listView.itemAnimator = null
+ 
+         viewLifecycleOwner.lifecycleScope.launch {
+             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index 373414f..825df92 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -63,8 +63,8 @@
+     <string name="black_profile_busy">تعویض انجام نشد. صبر کنید تب‌ها بازیابی شوند و دانلودهای در حال اجرا را متوقف کنید، سپس دوباره تلاش کنید.</string>
+     <string name="black_pin_migrate">افزودن میانبر گوشی از پشتیبان مرورگر قبلی</string>
+     <string name="black_migrate_note">فایل shortcuts.fblack یا links.fblack را انتخاب کنید. رمز آن را بزنید و آدرس‌های دلخواه را به صفحهٔ اصلی گوشی اضافه کنید. فقط لینک‌های وب خوانده می‌شوند.</string>
+-    <string name="black_options_save">پشتیبان تنظیمات Black</string>
+-    <string name="black_options_load">بازیابی تنظیمات Black</string>
++    <string name="black_options_save">پشتیبان تنظیمات firefox</string>
++    <string name="black_options_load">بازیابی تنظیمات firefox</string>
+     <string name="black_options_fail">فایل تنظیمات و رمز آن را بررسی کنید.</string>
+     <string name="black_options_saved">تنظیمات ذخیره شد.</string>
+     <string name="black_on">روشن</string>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index 6ac29c7..86448e6 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -59,12 +59,12 @@
+     <string name="black_profile_name">Profile name</string>
+     <string name="black_rename">Rename</string>
+     <string name="black_switch">Save tabs and restart</string>
+-    <string name="black_profile_notice">This restarts Firefox Black. Private tabs will close and unsaved forms may be lost. Use test data only. Profiles share the Android app, permissions, launcher links and downloaded files. Avoid Sync while testing.</string>
++    <string name="black_profile_notice">This restarts firefox. Private tabs will close and unsaved forms may be lost. Use test data only. Profiles share the Android app, permissions, launcher links and downloaded files. Avoid Sync while testing.</string>
+     <string name="black_profile_busy">Could not switch safely. Wait for tabs to load and pause active downloads, then retry.</string>
+     <string name="black_pin_migrate">Pin links from an earlier browser backup</string>
+     <string name="black_migrate_note">Choose a shortcuts.fblack or links.fblack file, enter its password and select addresses to add to this phone. Only web links are imported.</string>
+-    <string name="black_options_save">Back up Black preferences</string>
+-    <string name="black_options_load">Restore Black preferences</string>
++    <string name="black_options_save">Back up firefox preferences</string>
++    <string name="black_options_load">Restore firefox preferences</string>
+     <string name="black_options_fail">Check the preferences file and password.</string>
+     <string name="black_options_saved">Preferences saved.</string>
+     <string name="black_on">On</string>
+diff --git a/mobile/android/fenix/app/src/main/res/values/static_strings.xml b/mobile/android/fenix/app/src/main/res/values/static_strings.xml
+index ce09338..34c57a4 100644
+--- a/mobile/android/fenix/app/src/main/res/values/static_strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values/static_strings.xml
+@@ -4,7 +4,7 @@
+    - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+ <resources xmlns:tools="http://schemas.android.com/tools">
+     <!-- Name of the application -->
+-    <string name="app_name" translatable="false">Firefox Black</string>
++    <string name="app_name" translatable="false">firefox</string>
+     <string name="firefox" translatable="false">Firefox</string>
+ 
+     <!-- Preference for developers -->
+diff --git a/mobile/android/fenix/app/src/release/res/values/static_strings.xml b/mobile/android/fenix/app/src/release/res/values/static_strings.xml
+index 0e1a565..342676e 100644
+--- a/mobile/android/fenix/app/src/release/res/values/static_strings.xml
++++ b/mobile/android/fenix/app/src/release/res/values/static_strings.xml
+@@ -4,5 +4,5 @@
+    - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+ <resources>
+     <!-- Name of the application -->
+-    <string name="app_name" translatable="false">Firefox Black</string>
++    <string name="app_name" translatable="false">firefox</string>
+ </resources>

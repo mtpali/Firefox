@@ -7,14 +7,15 @@ import sys
 import zipfile
 from baseline import verify_arm64
 
-PACKAGE = 'com.firefoxblack.browser.v5.debug'
+PACKAGE = 'com.firefoxblack.browser.v6.debug'
 
 
-def inspect(apk, second=False, legacy=False):
-    package = 'com.firefoxblack.browser.v5.second.debug' if second else PACKAGE
+def inspect(apk, second=False, legacy=False, version=6):
+    package = 'com.firefoxblack.browser.v6.second.debug' if second else PACKAGE
     if legacy:
-        package = package.replace(".v5.", ".v4.")
-    label = 'Firefox Black B' if second else 'Firefox Black'
+        version = 4
+    package = package.replace(".v6.", f".v{version}.")
+    label = 'Firefox Black B' if second else ('firefox' if version == 6 else 'Firefox Black')
     tools = Path(os.environ['ANDROID_HOME']) / 'build-tools/37.0.0'
     subprocess.run([tools / 'apksigner', 'verify', apk], check=True)
     verify_arm64(apk)
@@ -37,9 +38,8 @@ def inspect(apk, second=False, legacy=False):
         raise ValueError('Expected English fallback and Persian resources only')
     subprocess.run([tools / 'zipalign', '-c', '-P', '16', '4', apk], check=True)
     manifest = dump('xmltree', '--file', 'AndroidManifest.xml')
-    scheme = 'firefoxblack-five-second' if second else 'firefoxblack-five'
-    if legacy:
-        scheme = scheme.replace("five", "four")
+    word = {4: "four", 5: "five", 6: "six"}[version]
+    scheme = "firefoxblack-" + word + ("-second" if second else "")
     if f'"{scheme}"' not in manifest or 'android:sharedUserId(' in manifest:
         raise ValueError('Unexpected profile isolation metadata')
     # Fenix launches through an activity-alias, omitted by aapt2 badging.

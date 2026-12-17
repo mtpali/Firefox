@@ -10,9 +10,9 @@ from verify_black3 import require
 from verify_black4 import four
 
 
-def verify(apk):
-    inspect(apk)
-    four(apk, version=5)
+def verify(apk, version=5):
+    inspect(apk, version=version)
+    four(apk, version=version)
     aapt = Path(os.environ["ANDROID_HOME"]) / "build-tools/37.0.0/aapt2"
     manifest = subprocess.check_output([aapt, "dump", "xmltree", "--file", "AndroidManifest.xml", apk], text=True)
     require("android.app.shortcuts" not in manifest, "Static long-press actions still registered")
@@ -29,7 +29,7 @@ def verify(apk):
                 require(b"/BlackPace;" not in dex and b"/BlackTail;" not in dex, "Legacy transfer code")
                 needed = {x for x in needed if x not in dex}
     require(not needed, f"Missing code or resources {needed}")
-    print("Black 5 settings, download engine and long-press menu checks passed")
+    print(f"Black {version} settings, download engine and long-press menu checks passed")
 
 
 if __name__ == "__main__":
