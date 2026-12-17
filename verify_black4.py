@@ -19,11 +19,11 @@ def four(apk):
     xml = dump("xmltree", "--file", "res/xml/home_preferences.xml")
     require('"black_home_list"' in xml, "Missing Home list option")
     resources = dump("resources")
-    for key in ["black_pin_export", "black_pin_import", "black_profiles", "black_list", "black_pin_migrate"]:
+    for key in ["black_pin_export", "black_pin_import", "black_profiles", "black_list", "black_pin_migrate", "black_options_save", "black_options_load"]:
         require("string/" + key in resources, key)
     wanted = {b"/LauncherPins;", b"/LauncherLinks;", b"/ProfileSpace;", b"/ProfileContext;",
               b"/BlackProfiles;", b"phone-home.fblack", b"getPinnedShortcuts", b"black_profiles",
-              b"black_home_list", b"requestPinShortcut"}
+              b"black_home_list", b"requestPinShortcut", b"/PortablePreferences;", b"settings.fblack"}
     with zipfile.ZipFile(apk) as z:
         for path in z.namelist():
             if path.startswith("classes") and path.endswith(".dex"):

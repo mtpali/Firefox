@@ -1,0 +1,379 @@
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+index cc79a0b..823e3e8 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+@@ -8,6 +8,7 @@ import android.widget.EditText
+ import android.widget.Toast
+ import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.lifecycle.lifecycleScope
++import androidx.navigation.fragment.findNavController
+ import androidx.preference.Preference
+ import androidx.preference.PreferenceCategory
+ import androidx.preference.PreferenceFragmentCompat
+@@ -29,19 +30,25 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         it?.let { uri -> password(uri, true) }
+     }
+     private val exportLinks = host.registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
+-        it?.let { uri -> password(uri, false, true) }
++        it?.let { uri -> password(uri, false, Backup.LINKS) }
+     }
+     private val importLinks = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+-        it?.let { uri -> password(uri, true, true) }
++        it?.let { uri -> password(uri, true, Backup.LINKS) }
+     }
+     private val exportPins = host.registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
+-        it?.let { uri -> password(uri, false, launcher = true) }
++        it?.let { uri -> password(uri, false, Backup.LAUNCHER) }
+     }
+     private val importPins = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+-        it?.let { uri -> password(uri, true, launcher = true) }
++        it?.let { uri -> password(uri, true, Backup.LAUNCHER) }
+     }
+     private val migratePins = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+-        it?.let { uri -> password(uri, true, launcher = true, migrate = true) }
++        it?.let { uri -> password(uri, true, Backup.MIGRATE) }
++    }
++    private val saveOptions = host.registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
++        it?.let { uri -> password(uri, false, Backup.SETTINGS) }
++    }
++    private val restoreOptions = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
++        it?.let { uri -> password(uri, true, Backup.SETTINGS) }
+     }
+     private var busy = false
+     private val context get() = host.requireContext()
+@@ -108,6 +115,10 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         }
+         group.addPreference(privacy)
+         BlackTools(host, group).install()
++        option(R.string.black_options_save) { if (!busy) saveOptions.launch("settings.fblack") }
++            .setSummary(R.string.black_options_note)
++        option(R.string.black_options_load) { if (!busy) restoreOptions.launch(arrayOf("*/*")) }
++            .setSummary(R.string.black_options_note)
+         option(R.string.black_pin_export) {
+             if (!busy) {
+                 val app = context.applicationContext
+@@ -176,7 +187,13 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         Toast.makeText(context, id, Toast.LENGTH_LONG).show()
+     }
+ 
+-    private fun password(uri: Uri, restore: Boolean, links: Boolean = false, launcher: Boolean = false, migrate: Boolean = false) {
++    private enum class Backup { SHORTCUTS, LINKS, LAUNCHER, MIGRATE, SETTINGS }
++
++    private fun password(uri: Uri, restore: Boolean, type: Backup = Backup.SHORTCUTS) {
++        val settings = type == Backup.SETTINGS
++        val migrate = type == Backup.MIGRATE
++        val launcher = type == Backup.LAUNCHER || migrate
++        val links = type == Backup.LINKS
+         if (busy || uri.scheme != "content") return
+         val field = EditText(context).apply {
+             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+@@ -186,6 +203,8 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         }
+         val dialog = MaterialAlertDialogBuilder(context)
+             .setTitle(when {
++                settings && restore -> R.string.black_options_load
++                settings -> R.string.black_options_save
+                 migrate -> R.string.black_pin_migrate
+                 launcher && restore -> R.string.black_pin_import
+                 launcher -> R.string.black_pin_export
+@@ -195,6 +214,7 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+                 else -> R.string.black_export
+             })
+             .setMessage(when {
++                settings -> R.string.black_options_note
+                 migrate -> R.string.black_migrate_note
+                 launcher && restore -> R.string.black_pin_restore_note
+                 launcher -> R.string.black_pin_note
+@@ -216,6 +236,10 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             busy = true
+             host.lifecycleScope.launch {
+                 try {
++                    if (settings) {
++                        portableOptions(app, uri, pass, restore)
++                        return@launch
++                    }
+                     if (launcher) {
+                         phoneLinks(app, uri, pass, restore, migrate)
+                         return@launch
+@@ -231,6 +255,7 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+                     throw cancel
+                 } catch (_: Exception) {
+                     if (host.isAdded) message(when {
++                        settings -> R.string.black_options_fail
+                         launcher -> R.string.black_pin_fail
+                         links -> R.string.black_links_fail
+                         else -> R.string.black_failed
+@@ -243,6 +268,46 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         }
+     }
+ 
++    private suspend fun portableOptions(app: Context, uri: Uri, pass: CharArray, restore: Boolean) {
++        val resolver = app.contentResolver
++        val store = app.getSharedPreferences("black_tools", 0)
++        if (!restore) {
++            withContext(Dispatchers.IO) {
++                val data = PortablePreferences.from(store.all).encode(pass)
++                requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(data) }
++            }
++            if (host.isAdded) message(R.string.black_options_saved)
++            return
++        }
++        val config = withContext(Dispatchers.IO) {
++            requireNotNull(resolver.openInputStream(uri)).use { PortablePreferences.decode(it, pass) }
++        }
++        if (!host.isResumed) return
++        fun flag(enabled: Boolean) = context.getString(if (enabled) R.string.black_on else R.string.black_off)
++        val summary = context.getString(
++            R.string.black_options_confirm,
++            config.zone.ifEmpty { context.getString(R.string.black_default) },
++            flag(config.list),
++            config.parallel,
++            if (config.speed == 0) context.getString(R.string.black_unlimited) else config.speed.toString(),
++            flag(config.wifi),
++            flag(config.ranges),
++        )
++        MaterialAlertDialogBuilder(context)
++            .setTitle(R.string.black_options_load)
++            .setMessage(summary)
++            .setNegativeButton(android.R.string.cancel, null)
++            .setPositiveButton(android.R.string.ok) { _, _ ->
++                if (!host.isResumed) return@setPositiveButton
++                store.edit().putString("zone", config.zone.ifEmpty { null })
++                    .putBoolean("list", config.list).putInt("parallel", config.parallel)
++                    .putInt("speed", config.speed).putBoolean("wifi", config.wifi)
++                    .putBoolean("ranges", config.ranges).apply()
++                message(R.string.black_restart)
++                host.findNavController().navigateUp()
++            }.show()
++    }
++
+     private suspend fun phoneLinks(app: Context, uri: Uri, pass: CharArray, restore: Boolean, migrate: Boolean) {
+         val resolver = app.contentResolver
+         require(!migrate || restore)
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/PortablePreferences.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/PortablePreferences.kt
+new file mode 100644
+index 0000000..8f37e2b
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/PortablePreferences.kt
+@@ -0,0 +1,58 @@
++package org.mozilla.fenix.settings
++
++import java.io.ByteArrayOutputStream
++import java.io.DataInputStream
++import java.io.DataOutputStream
++import java.io.InputStream
++import java.util.TimeZone
++
++/** Fixed schema. No arbitrary preference keys, profile identifiers, accounts or security overrides. */
++internal data class PortablePreferences(
++    val zone: String,
++    val list: Boolean,
++    val parallel: Int,
++    val speed: Int,
++    val wifi: Boolean,
++    val ranges: Boolean,
++) {
++    init {
++        require(zone.isEmpty() || zone == "UTC" || ("/" in zone && zone in TimeZone.getAvailableIDs()))
++        require(parallel in 1..4)
++        require(speed in setOf(0, 64, 128, 256, 512, 1024, 2048, 4096, 8192))
++    }
++
++    fun encode(password: CharArray): ByteArray {
++        val bytes = ByteArrayOutputStream()
++        DataOutputStream(bytes).use {
++            it.writeUTF(zone)
++            it.writeBoolean(list)
++            it.writeInt(parallel)
++            it.writeInt(speed)
++            it.writeBoolean(wifi)
++            it.writeBoolean(ranges)
++        }
++        return ShortcutArchive.seal(bytes.toByteArray(), password, ShortcutArchive.Kind.SETTINGS)
++    }
++
++    companion object {
++        fun decode(stream: InputStream, password: CharArray): PortablePreferences {
++            val raw = ShortcutArchive.unseal(stream, password, ShortcutArchive.Kind.SETTINGS)
++            return DataInputStream(raw.inputStream()).use {
++                val result = PortablePreferences(
++                    it.readUTF(), it.readBoolean(), it.readInt(), it.readInt(), it.readBoolean(), it.readBoolean(),
++                )
++                require(it.read() == -1)
++                result
++            }
++        }
++
++        fun from(values: Map<String, *>): PortablePreferences = PortablePreferences(
++            values["zone"] as? String ?: "",
++            values["list"] as? Boolean ?: false,
++            values["parallel"] as? Int ?: 2,
++            values["speed"] as? Int ?: 0,
++            values["wifi"] as? Boolean ?: false,
++            values["ranges"] as? Boolean ?: false,
++        )
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt
+index 4474b88..8f87983 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt
+@@ -9,11 +9,12 @@ import javax.crypto.spec.GCMParameterSpec
+ import javax.crypto.spec.PBEKeySpec
+ import javax.crypto.spec.SecretKeySpec
+ 
+-/** Only user-selected HTTP(S) link collections. This format never serializes browser credentials or cookies. */
++/** Authenticated web links and a separate allowlist of display and download settings. This format never serializes browser credentials or cookies. */
+ internal object ShortcutArchive {
+     enum class Kind(val magic: Int) {
+         LINKS(0x46425301),
+         LAUNCHER(0x46424C01),
++        SETTINGS(0x46425001),
+     }
+     private const val MAX_BYTES = 4 * 1024 * 1024
+     private const val LIMIT = 2000
+@@ -56,10 +57,16 @@ internal object ShortcutArchive {
+                 require(buffer.size() <= MAX_BYTES - 48)
+             }
+         }
++        require(kind != Kind.SETTINGS)
++        return seal(buffer.toByteArray(), password, kind)
++    }
++
++    internal fun seal(raw: ByteArray, password: CharArray, kind: Kind): ByteArray {
++        require(raw.size in 1..(MAX_BYTES - 48))
+         val random = SecureRandom()
+         val salt = ByteArray(16).also(random::nextBytes)
+         val iv = ByteArray(12).also(random::nextBytes)
+-        val payload = crypt(Cipher.ENCRYPT_MODE, buffer.toByteArray(), password, salt, iv, kind)
++        val payload = crypt(Cipher.ENCRYPT_MODE, raw, password, salt, iv, kind)
+         val file = ByteArrayOutputStream()
+         DataOutputStream(file).use {
+             it.writeInt(kind.magic)
+@@ -71,19 +78,8 @@ internal object ShortcutArchive {
+     }
+ 
+     fun decode(stream: InputStream, password: CharArray, kind: Kind = Kind.LINKS): List<Pair<String, String>> {
+-        val input = DataInputStream(stream)
+-        require(input.readInt() == kind.magic)
+-        val salt = ByteArray(16).also { input.readFully(it) }
+-        val iv = ByteArray(12).also { input.readFully(it) }
+-        val body = ByteArrayOutputStream()
+-        val chunk = ByteArray(8192)
+-        while (true) {
+-            val n = input.read(chunk)
+-            if (n < 0) break
+-            require(n > 0 && body.size() + n <= MAX_BYTES - 32)
+-            body.write(chunk, 0, n)
+-        }
+-        val raw = crypt(Cipher.DECRYPT_MODE, body.toByteArray(), password, salt, iv, kind)
++        require(kind != Kind.SETTINGS)
++        val raw = unseal(stream, password, kind)
+         return DataInputStream(raw.inputStream()).use {
+             val count = it.readInt()
+             require(count in 1..LIMIT)
+@@ -97,4 +93,20 @@ internal object ShortcutArchive {
+             result
+         }
+     }
++
++    internal fun unseal(stream: InputStream, password: CharArray, kind: Kind): ByteArray {
++        val input = DataInputStream(stream)
++        require(input.readInt() == kind.magic)
++        val salt = ByteArray(16).also { input.readFully(it) }
++        val iv = ByteArray(12).also { input.readFully(it) }
++        val body = ByteArrayOutputStream()
++        val chunk = ByteArray(8192)
++        while (true) {
++            val n = input.read(chunk)
++            if (n < 0) break
++            require(n > 0 && body.size() + n <= MAX_BYTES - 32)
++            body.write(chunk, 0, n)
++        }
++        return crypt(Cipher.DECRYPT_MODE, body.toByteArray(), password, salt, iv, kind)
++    }
+ }
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index b83f6dc..9bf8c76 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -67,4 +67,12 @@
+     <string name="black_profile_busy">تعویض انجام نشد. صبر کنید تب‌ها بازیابی شوند و دانلودهای در حال اجرا را متوقف کنید، سپس دوباره تلاش کنید.</string>
+     <string name="black_pin_migrate">افزودن میانبر گوشی از پشتیبان مرورگر قبلی</string>
+     <string name="black_migrate_note">فایل shortcuts.fblack یا links.fblack را انتخاب کنید. رمز آن را بزنید و آدرس‌های دلخواه را به صفحهٔ اصلی گوشی اضافه کنید. فقط لینک‌های وب خوانده می‌شوند.</string>
++    <string name="black_options_save">پشتیبان تنظیمات Black</string>
++    <string name="black_options_load">بازیابی تنظیمات Black</string>
++    <string name="black_options_note">منطقهٔ زمانی، حالت نمایش میانبرها و چهار تنظیم دانلود این پروفایل ذخیره می‌شود. رمز حداقل ۱۰ نویسه باشد. کوکی‌ها، حساب‌ها و تنظیمات حریم خصوصی ذخیره نمی‌شوند.</string>
++    <string name="black_options_fail">فایل تنظیمات و رمز آن را بررسی کنید.</string>
++    <string name="black_options_saved">تنظیمات ذخیره شد.</string>
++    <string name="black_on">روشن</string>
++    <string name="black_off">خاموش</string>
++    <string name="black_options_confirm">این تنظیمات در پروفایل فعلی جایگزین شوند؟ سپس مرورگر را دوباره اجرا کنید.\n\nمنطقهٔ زمانی — %1$s\nنمایش فهرستی — %2$s\nدانلود هم‌زمان — %3$d\nحد سرعت (کیبی‌بایت بر ثانیه) — %4$s\nفقط وای‌فای — %5$s\nدانلود دوقسمتی — %6$s</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index 0506576..5d60665 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -7,7 +7,7 @@
+     <string name="black_reload">Reload open tabs to use the new identity.</string>
+     <string name="black_fpp">Extra fingerprinting protection</string>
+     <string name="black_fpp_note">Enable Gecko protection in normal and private tabs. Some sites may behave differently. Restart after turning this off.</string>
+-    <string name="black_restart">Restart the browser to apply the updated privacy settings.</string>
++    <string name="black_restart">Restart the browser to apply the updated settings.</string>
+     <string name="black_export">Back up pinned shortcuts</string>
+     <string name="black_import">Restore pinned shortcuts</string>
+     <string name="black_pass_note">Enter a password of 10 or more characters. Only pinned HTTP and HTTPS links are included. Restore adds missing links and keeps existing ones.</string>
+@@ -67,4 +67,12 @@
+     <string name="black_profile_busy">Could not switch safely. Wait for tabs to load and pause active downloads, then retry.</string>
+     <string name="black_pin_migrate">Pin links from an earlier browser backup</string>
+     <string name="black_migrate_note">Choose a shortcuts.fblack or links.fblack file, enter its password and select addresses to add to this phone. Only web links are imported.</string>
++    <string name="black_options_save">Back up Black preferences</string>
++    <string name="black_options_load">Restore Black preferences</string>
++    <string name="black_options_note">Saves the time zone, shortcut layout and four download options for this profile. Use a password of at least 10 characters. Cookies, accounts and privacy settings are excluded.</string>
++    <string name="black_options_fail">Check the preferences file and password.</string>
++    <string name="black_options_saved">Preferences saved.</string>
++    <string name="black_on">On</string>
++    <string name="black_off">Off</string>
++    <string name="black_options_confirm">Replace these preferences in the current profile? Restart the browser afterwards.\n\nTime zone — %1$s\nList view — %2$s\nParallel downloads — %3$d\nSpeed limit (KiB/s) — %4$s\nWi-Fi only — %5$s\nTwo-part downloads — %6$s</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/PortablePreferencesTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/PortablePreferencesTest.kt
+new file mode 100644
+index 0000000..9910899
+--- /dev/null
++++ b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/PortablePreferencesTest.kt
+@@ -0,0 +1,35 @@
++package org.mozilla.fenix.settings
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertThrows
++import org.junit.Test
++
++class PortablePreferencesTest {
++    private val password = "test-only-phrase".toCharArray()
++    private val options = PortablePreferences("Asia/Tehran", true, 3, 256, true, false)
++
++    @Test fun portableRoundTrip() {
++        val data = options.encode(password)
++        assertFalse(String(data).contains(options.zone))
++        assertEquals(options, PortablePreferences.decode(data.inputStream(), password))
++        assertThrows(Exception::class.java) { ShortcutArchive.decode(data.inputStream(), password) }
++        assertThrows(Exception::class.java) { PortablePreferences.decode(data.inputStream(), "wrong-password".toCharArray()) }
++        data[data.lastIndex] = (data.last().toInt() xor 1).toByte()
++        assertThrows(Exception::class.java) { PortablePreferences.decode(data.inputStream(), password) }
++    }
++
++    @Test fun onlyKnownSettings() {
++        val values = mapOf("space-id" to "ignored", "unrelated" to true, "zone" to "UTC", "list" to true)
++        assertEquals(PortablePreferences("UTC", true, 2, 0, false, false), PortablePreferences.from(values))
++        assertEquals(PortablePreferences("", false, 2, 0, false, false), PortablePreferences.from(emptyMap<String, Any>()))
++    }
++
++    @Test fun rejectInvalidSettings() {
++        assertThrows(Exception::class.java) { options.copy(zone = "Invalid/Nowhere") }
++        assertThrows(Exception::class.java) { options.copy(parallel = 0) }
++        assertThrows(Exception::class.java) { options.copy(speed = -1) }
++        assertThrows(Exception::class.java) { options.copy(parallel = 50) }
++        assertThrows(Exception::class.java) { options.copy(speed = 777) }
++    }
++}

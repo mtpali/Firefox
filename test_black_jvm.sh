@@ -11,6 +11,8 @@ cd "$FENIX_TREE/mobile/android"
 app=fenix/app/src
 ac=android-components/components/feature/downloads/src
 java -Xmx512m -cp "$compiler:$classes/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -cp "$cp" -d "$build" \
+    "$app/main/java/org/mozilla/fenix/settings/PortablePreferences.kt" \
+    "$app/test/java/org/mozilla/fenix/settings/PortablePreferencesTest.kt" \
     "$app/main/java/org/mozilla/fenix/settings/LauncherLinks.kt" \
     "$app/main/java/org/mozilla/fenix/black/ProfileSpace.kt" \
     "$app/test/java/org/mozilla/fenix/settings/BlackFourTest.kt" \
@@ -18,4 +20,4 @@ java -Xmx512m -cp "$compiler:$classes/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompi
     "$app/test/java/org/mozilla/fenix/settings/ShortcutArchiveTest.kt" \
     "$ac/main/java/mozilla/components/feature/downloads/BlackTransfer.kt" \
     "$ac/test/java/mozilla/components/feature/downloads/BlackTransferTest.kt"
-java -cp "$cp:$build" org.junit.runner.JUnitCore org.mozilla.fenix.settings.BlackFourTest org.mozilla.fenix.settings.ShortcutArchiveTest mozilla.components.feature.downloads.BlackTransferTest
+java -cp "$cp:$build" org.junit.runner.JUnitCore org.mozilla.fenix.settings.PortablePreferencesTest org.mozilla.fenix.settings.BlackFourTest org.mozilla.fenix.settings.ShortcutArchiveTest mozilla.components.feature.downloads.BlackTransferTest
