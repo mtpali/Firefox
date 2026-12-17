@@ -1,0 +1,438 @@
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/SettingsFragmentTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/SettingsFragmentTest.kt
+index 30b2bcb..522bfea 100644
+--- a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/SettingsFragmentTest.kt
++++ b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/SettingsFragmentTest.kt
+@@ -328,55 +328,6 @@ class SettingsFragmentTest {
+         assertEquals(summary, trackingProtectionPreference.summary)
+     }
+ 
+-    @Test
+-    fun `GIVEN the HttpsOnly is set to private tabs THEN set the appropriate preference summary`() {
+-        val httpsOnlyPreference =
+-            settingsFragment.findPreference<Preference>(
+-                settingsFragment.getPreferenceKey(R.string.pref_key_https_only_settings)
+-            )!!
+-        every { testContext.components.settings.shouldUseHttpsOnly } returns true
+-        every { testContext.components.settings.shouldUseHttpsOnlyInPrivateTabsOnly } returns true
+-        every { testContext.components.settings.shouldUseHttpsOnlyInAllTabs } returns false
+-        assertTrue(httpsOnlyPreference.summary.isNullOrEmpty())
+-        val summary = testContext.getString(R.string.preferences_https_only_on_private)
+-
+-        settingsFragment.setupHttpsOnlyPreferences(testContext.components.settings)
+-
+-        assertEquals(summary, httpsOnlyPreference.summary)
+-    }
+-
+-    @Test
+-    fun `GIVEN the HttpsOnly is set to all tabs THEN set the appropriate preference summary`() {
+-        val httpsOnlyPreference =
+-            settingsFragment.findPreference<Preference>(
+-                settingsFragment.getPreferenceKey(R.string.pref_key_https_only_settings)
+-            )!!
+-        every { testContext.components.settings.shouldUseHttpsOnly } returns true
+-        every { testContext.components.settings.shouldUseHttpsOnlyInAllTabs } returns true
+-        every { testContext.components.settings.shouldUseHttpsOnlyInPrivateTabsOnly } returns false
+-        assertTrue(httpsOnlyPreference.summary.isNullOrEmpty())
+-        val summary = testContext.getString(R.string.preferences_https_only_on_all)
+-
+-        settingsFragment.setupHttpsOnlyPreferences(testContext.components.settings)
+-
+-        assertEquals(summary, httpsOnlyPreference.summary)
+-    }
+-
+-    @Test
+-    fun `GIVEN the HttpsOnly is disabled THEN set the appropriate preference summary`() {
+-        val httpsOnlyPreference =
+-            settingsFragment.findPreference<Preference>(
+-                settingsFragment.getPreferenceKey(R.string.pref_key_https_only_settings)
+-            )!!
+-        every { testContext.components.settings.shouldUseHttpsOnly } returns false
+-        assertTrue(httpsOnlyPreference.summary.isNullOrEmpty())
+-        val summary = testContext.getString(R.string.preferences_https_only_off)
+-
+-        settingsFragment.setupHttpsOnlyPreferences(testContext.components.settings)
+-
+-        assertEquals(summary, httpsOnlyPreference.summary)
+-    }
+-
+     @Test
+     fun `GIVEN an account observer WHEN the fragment is visible THEN register it for updates`() {
+         val accountManager: FxaAccountManager = mockk(relaxed = true)
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/ai/DestinationTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/ai/DestinationTest.kt
+index 668d312..e65dedb 100644
+--- a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/ai/DestinationTest.kt
++++ b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/ai/DestinationTest.kt
+@@ -14,17 +14,8 @@ import org.mozilla.fenix.R
+ class DestinationTest {
+ 
+     @Test
+-    fun `page summary feature maps to pageSummariesSettingsFragment destination`() {
+-        val destination = PageSummaryFeature.destination
+-
+-        assertEquals(R.id.action_aiControlsFragment_to_pageSummariesSettingsFragment, (destination as Destination).id)
+-    }
+-
+-    @Test
+-    fun `page summary feature destination has correct label`() {
+-        val destination = PageSummaryFeature.destination
+-
+-        assertEquals(R.string.ai_controls_more_page_summary_settings, (destination as Destination).label)
++    fun `page summary has no settings destination`() {
++        assertNull(PageSummaryFeature.destination)
+     }
+ 
+     @Test
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/pagesummaries/PageSummariesSettingsSearchProviderTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/pagesummaries/PageSummariesSettingsSearchProviderTest.kt
+deleted file mode 100644
+index cd46c6b..0000000
+--- a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/pagesummaries/PageSummariesSettingsSearchProviderTest.kt
++++ /dev/null
+@@ -1,66 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-package org.mozilla.fenix.settings.pagesummaries
+-
+-import androidx.test.ext.junit.runners.AndroidJUnit4
+-import kotlin.test.assertEquals
+-import mozilla.components.support.test.robolectric.testContext
+-import org.junit.Before
+-import org.junit.Test
+-import org.junit.runner.RunWith
+-import org.mozilla.fenix.settings.summarize.FakeSummarizationFeatureConfiguration
+-
+-@RunWith(AndroidJUnit4::class)
+-class PageSummariesSettingsSearchProviderTest {
+-
+-    private val fakeSummarizationFeatureConfiguration = FakeSummarizationFeatureConfiguration()
+-
+-    private lateinit var provider: PageSummariesSettingsSearchProvider
+-
+-    @Before
+-    fun setUp() {
+-        provider =
+-            PageSummariesSettingsSearchProvider(
+-                summarizationFeatureConfiguration = fakeSummarizationFeatureConfiguration
+-            )
+-    }
+-
+-    @Test
+-    fun `GIVEN the feature is not available, no search items are returned`() {
+-        // Given the feature is not available
+-        fakeSummarizationFeatureConfiguration.isFeatureAvailable = false
+-
+-        // When we get search items
+-        val items = provider.getSearchItems(testContext)
+-
+-        // Then assert the list is empty
+-        assertEquals(
+-            expected = emptyList(),
+-            actual = items,
+-            message = "Expected the search items to be empty",
+-        )
+-    }
+-
+-    @Test
+-    fun `GIVEN the feature is available, search items are returned`() {
+-        // Given the feature is available
+-        fakeSummarizationFeatureConfiguration.isFeatureAvailable = true
+-
+-        // When we get search items
+-        val items = provider.getSearchItems(testContext)
+-        val keys = items.map { it.preferenceKey }
+-
+-        // Then assert the keys represent the items returned
+-        assertEquals(
+-            expected =
+-                listOf(
+-                    "PAGE_SUMMARIES_FEATURE",
+-                    "PAGE_SUMMARIES_GESTURES",
+-                ),
+-            actual = keys,
+-            message = "Expected the search items to match the page summaries settings",
+-        )
+-    }
+-}
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/settingssearch/SettingsSearchProviderRegistrationTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/settingssearch/SettingsSearchProviderRegistrationTest.kt
+index dd5ee1f..3371333 100644
+--- a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/settingssearch/SettingsSearchProviderRegistrationTest.kt
++++ b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/settingssearch/SettingsSearchProviderRegistrationTest.kt
+@@ -12,7 +12,6 @@ import mozilla.components.support.test.robolectric.testContext
+ import org.junit.Test
+ import org.junit.runner.RunWith
+ import org.mozilla.fenix.components.settingsSearchProviders
+-import org.mozilla.fenix.settings.summarize.FakeSummarizationFeatureConfiguration
+ 
+ /**
+  * Drift-detection tests enforcing that every settings screen ends up in the search index, either through the
+@@ -64,15 +63,7 @@ class SettingsSearchProviderRegistrationTest {
+ 
+     private val screensExpectedInIndex = allScreens - intentionallyNotIndexed - knownIndexingGaps
+ 
+-    private fun registeredProviders() =
+-        settingsSearchProviders(
+-            // Enable the feature-gated providers so each one contributes at least one item, otherwise
+-            // a gated screen could look uncovered simply because its feature is off.
+-            summarizationFeatureConfiguration =
+-                FakeSummarizationFeatureConfiguration().apply {
+-                    isFeatureAvailable = true
+-                }
+-        )
++    private fun registeredProviders() = settingsSearchProviders()
+ 
+     /** Builds the index the way production does, returning the screens that contributed items. */
+     private suspend fun screensReachedByIndexer(): Set<PreferenceFileInformation> {
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/summarization/onboarding/FenixSummarizationFeatureConfigurationTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/summarization/onboarding/FenixSummarizationFeatureConfigurationTest.kt
+index 0fea6a9..3d1180f 100644
+--- a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/summarization/onboarding/FenixSummarizationFeatureConfigurationTest.kt
++++ b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/summarization/onboarding/FenixSummarizationFeatureConfigurationTest.kt
+@@ -42,6 +42,7 @@ class FenixSummarizationFeatureConfigurationTest {
+                 packageName = "package-name",
+                 isBenchmarkBuild = false,
+             )
++        testSettings = io.mockk.spyk(testSettings)
+         settingsBinding = FakeSummarizationSettingsBinding()
+         discoverySettings =
+             FenixSummarizationFeatureConfiguration(
+@@ -52,7 +53,7 @@ class FenixSummarizationFeatureConfigurationTest {
+ 
+     @Test
+     fun `menu item is visible if the feature flag is enabled and the feature itself is turned on`() {
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+         settingsBinding.isFeatureEnabledFlow.value = true
+ 
+         assertTrue(
+@@ -64,7 +65,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `menu item is not visible if the feature flag is enabled and the feature itself is not enabled`() {
+         // GIVEN the feature flag is enabled
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+ 
+         // AND the feature is not enabled
+         settingsBinding.isFeatureEnabledFlow.value = false
+@@ -78,7 +79,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `menu item is not visible if the feature flag is not enabled`() {
+         // GIVEN the feature flag is not enabled
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = false
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns false
+ 
+         // AND the feature is somehow left enabled
+         settingsBinding.isFeatureEnabledFlow.value = true
+@@ -91,7 +92,7 @@ class FenixSummarizationFeatureConfigurationTest {
+ 
+     @Test
+     fun `menu item is highlighted after menu item is exposed once`() {
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+         settingsBinding.isFeatureEnabledFlow.value = true
+ 
+         // menu item is exposed once
+@@ -106,7 +107,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `menu item is not highlighted after menu item is exposed the second time`() {
+         // Given both the feature flag and feature are enabled
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+         settingsBinding.isFeatureEnabledFlow.value = true
+ 
+         // WHEN menu item is exposed twice
+@@ -122,7 +123,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `menu item is not highlighted if the feature is not enabled`() {
+         // GIVEN the feature flag is enabled
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+ 
+         // AND the feature is not enabled
+         settingsBinding.isFeatureEnabledFlow.value = false
+@@ -136,7 +137,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `menu item is not highlighted if the feature flag is not enabled`() {
+         // GIVEN the feature flag is NOT enabled
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = false
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns false
+ 
+         // GIVEN the feature is somehow enabled
+         settingsBinding.isFeatureEnabledFlow.value = true
+@@ -150,7 +151,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `menu overflow is not highlighted if the feature flag is not enabled`() {
+         // GIVEN the feature flag is NOT enabled
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = false
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns false
+ 
+         // GIVEN the feature is somehow enabled
+         settingsBinding.isFeatureEnabledFlow.value = true
+@@ -164,7 +165,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `menu overflow is not highlighted if the feature is not enabled`() {
+         // GIVEN the feature flag is enabled
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+ 
+         // GIVEN the feature is NOT enabled
+         settingsBinding.isFeatureEnabledFlow.value = false
+@@ -178,7 +179,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `menu overflow is highlighted if the overflow menu item is not interacted with at all`() {
+         // GIVEN the feature flag fully available
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+         settingsBinding.isFeatureEnabledFlow.value = true
+ 
+         assertTrue(
+@@ -190,7 +191,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `menu overflow is not highlighted after the overflow menu item is interacted with once`() {
+         // GIVEN the feature flag fully available
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+         settingsBinding.isFeatureEnabledFlow.value = true
+ 
+         // WHEN the overflow menu item is interacted with
+@@ -205,7 +206,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `menu overflow interaction does not get recorded if it is already more than one time`() {
+         // GIVEN the feature flag fully available
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+         settingsBinding.isFeatureEnabledFlow.value = true
+ 
+         // WHEN the overflow menu item is interacted with multiple times
+@@ -224,7 +225,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `menu item exposure does not get recorded if it is already more than two times`() {
+         // GIVEN the feature flag fully available
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+         settingsBinding.isFeatureEnabledFlow.value = true
+ 
+         // WHEN the overflow menu item is interacted with multiple times
+@@ -243,7 +244,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `toolbar overflow menu interaction does not get recorded if it is already more than once`() {
+         // GIVEN the feature flag fully available
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+         settingsBinding.isFeatureEnabledFlow.value = true
+ 
+         // WHEN the toolbar overflow is interacted with multiple times
+@@ -262,7 +263,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `cfr is marked as shown if it was not previously seen before`() {
+         // GIVEN the feature flag is enabled
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+         settingsBinding.isFeatureEnabledFlow.value = true
+ 
+         // when the cfr is shown
+@@ -278,7 +279,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `toolbar cfr is not shown if the feature flag is not enabled`() {
+         // GIVEN the feature flag is NOT enabled
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = false
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns false
+ 
+         // GIVEN the feature is enabled
+         settingsBinding.isFeatureEnabledFlow.value = true
+@@ -292,7 +293,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `toolbar cfr is not shown if the user settings for the feature itself is not enabled`() {
+         // GIVEN the feature flag is enabled
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+ 
+         // AND the feature is NOT enabled
+         settingsBinding.isFeatureEnabledFlow.value = false
+@@ -306,7 +307,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `toolbar cfr is shown if we have not shown it before`() {
+         // GIVEN the feature flag fully available
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+         settingsBinding.isFeatureEnabledFlow.value = true
+ 
+         // AND we have not shown the flag before
+@@ -321,7 +322,7 @@ class FenixSummarizationFeatureConfigurationTest {
+     @Test
+     fun `toolbar cfr is not shown if we have shown it before even if the feature is fully available`() {
+         // GIVEN the feature flag fully available
+-        testSettings.shakeToSummarizeFeatureFlagEnabled = true
++        io.mockk.every { testSettings.shakeToSummarizeFeatureFlagEnabled } returns true
+         settingsBinding.isFeatureEnabledFlow.value = true
+ 
+         // AND we have shown the flag before
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/utils/SettingsTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/utils/SettingsTest.kt
+index ce35c3f..8fb6265 100644
+--- a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/utils/SettingsTest.kt
++++ b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/utils/SettingsTest.kt
+@@ -960,60 +960,11 @@ class SettingsTest {
+     }
+ 
+     @Test
+-    fun `GIVEN Https-only mode is disabled THEN the engine mode is HttpsOnlyMode#DISABLED`() {
+-        settings.shouldUseHttpsOnly = false
+-
+-        val result = settings.getHttpsOnlyMode()
+-
+-        assertEquals(DISABLED, result)
+-    }
+-
+-    @Test
+-    fun `GIVEN Https-only mode is enabled THEN the engine mode is HttpsOnlyMode#ENABLED`() {
+-        settings.shouldUseHttpsOnly = true
+-
+-        val result = settings.getHttpsOnlyMode()
+-
+-        assertEquals(ENABLED, result)
+-    }
+-
+-    @Test
+-    fun `GIVEN Https-only mode is enabled for all tabs THEN the engine mode is HttpsOnlyMode#ENABLED`() {
+-        settings.apply {
+-            shouldUseHttpsOnly = true
+-            shouldUseHttpsOnlyInAllTabs = true
+-        }
+-
+-        val result = settings.getHttpsOnlyMode()
+-
+-        assertEquals(ENABLED, result)
+-    }
+-
+-    @Test
+-    fun `GIVEN Https-only mode is enabled for only private tabs THEN the engine mode is HttpsOnlyMode#ENABLED_PRIVATE_ONLY`() {
+-        settings.apply {
+-            shouldUseHttpsOnly = true
+-            shouldUseHttpsOnlyInPrivateTabsOnly = true
+-        }
+-
+-        val result = settings.getHttpsOnlyMode()
+-
+-        assertEquals(ENABLED_PRIVATE_ONLY, result)
+-    }
+-
+-    @Test
+-    fun `GIVEN unset user preferences THEN https-only is disabled`() {
+-        assertFalse(settings.shouldUseHttpsOnly)
+-    }
+-
+-    @Test
+-    fun `GIVEN unset user preferences THEN https-only is enabled for all tabs`() {
+-        assertTrue(settings.shouldUseHttpsOnlyInAllTabs)
+-    }
+-
+-    @Test
+-    fun `GIVEN unset user preferences THEN https-only is disabled for private tabs`() {
+-        assertFalse(settings.shouldUseHttpsOnlyInPrivateTabsOnly)
++    fun `Black has no HTTPS only user preference or report cards`() {
++        assertEquals(DISABLED, settings.getHttpsOnlyMode())
++        assertFalse(settings.showPrivacyReportFeature)
++        assertFalse(settings.showPrivacyReportInTabManager)
++        assertFalse(settings.shakeToSummarizeFeatureFlagEnabled)
+     }
+ 
+     @Test
