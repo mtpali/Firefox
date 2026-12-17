@@ -14,7 +14,7 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def verify(apk):
+def verify(apk, transfer=b"BlackTail;"):
     aapt = Path(os.environ["ANDROID_HOME"]) / "build-tools/37.0.0/aapt2"
     def xml(path):
         return subprocess.check_output([aapt, "dump", "xmltree", "--file", path, apk], text=True)
@@ -32,7 +32,7 @@ def verify(apk):
         with zipfile.ZipFile(io.BytesIO(z.read("assets/omni.ja"))) as engine:
             require(b"blackTimeZone" in engine.read("modules/GeckoViewSettings.sys.mjs"), "Time zone missing")
             require(b"one-time-code" in engine.read("actors/GeckoViewAutoFillChild.sys.mjs"), "OTP missing")
-        wanted = {b"BlackTools;", b"BlackTail;", b"ShortcutArchive;", b"smsOTPCode",
+        wanted = {b"BlackTools;", transfer, b"ShortcutArchive;", b"smsOTPCode",
                   b"layout.forms.reveal-password-button.enabled", b"blackTimeZone"}
         removed = {b"RemoteImprovementsFragment;", b"HttpsOnlyFragment;", b"PageSummariesSettingsFragment;",
                    b"WordmarkAndLogoKt;", b"PageSummariesSettingsSearchProvider;"}

@@ -1,0 +1,710 @@
+diff --git a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
+index 3ae8c36..83b1000 100644
+--- a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
++++ b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
+@@ -132,7 +132,7 @@ abstract class AbstractFetchDownloadService : Service() {
+     internal data class DownloadJobState(
+         var job: Job? = null,
+         @Volatile var state: DownloadState,
+-        var currentBytesCopied: Long = 0,
++        @Volatile var currentBytesCopied: Long = 0,
+         @GuardedBy("context") var status: Status,
+         var foregroundServiceId: Int = 0,
+         var downloadDeleted: Boolean = false,
+@@ -165,7 +165,9 @@ abstract class AbstractFetchDownloadService : Service() {
+                 downloadJobState.notifiedStopped = false
+             }
+             downloadJobState.status = status
+-            updateDownloadState(downloadJobState.state.copy(status = status))
++            updateDownloadState(
++                downloadJobState.state.copy(status = status, currentBytesCopied = downloadJobState.currentBytesCopied)
++            )
+         }
+     }
+ 
+@@ -191,25 +193,26 @@ abstract class AbstractFetchDownloadService : Service() {
+                     }
+ 
+                     ACTION_RESUME -> {
+-                        val fileExists =
+-                            downloadFileUtils.fileExists(
++                        if (getDownloadJobStatus(currentDownloadJobState) != PAUSED) return
++                        val previous = currentDownloadJobState.job
++                        currentDownloadJobState.job = ioScope.launch {
++                            // Wait for the previous writer to close before appending. Keep file I/O off main.
++                            previous?.join()
++                            if (getDownloadJobStatus(currentDownloadJobState) != PAUSED) return@launch
++                            val fileExists = downloadFileUtils.fileExists(
+                                 directoryPath = currentDownloadJobState.state.directoryPath,
+                                 fileName = currentDownloadJobState.state.fileName,
+                             )
+-                        if (!fileExists) {
+-                            currentDownloadJobState.lastNotificationUpdate = dateTimeProvider.currentTimeMillis()
+-                            currentDownloadJobState.createdTime = dateTimeProvider.currentTimeMillis()
+-                            currentDownloadJobState.notifiedStopped = false
+-
+-                            setDownloadJobStatus(currentDownloadJobState, FAILED)
+-
+-                            updateDownloadNotification()
+-                        } else {
+-                            setDownloadJobStatus(currentDownloadJobState, DOWNLOADING)
+-
+-                            currentDownloadJobState.job = ioScope.launch {
+-                                blackQueue(currentDownloadJobState)
++                            synchronized(this@AbstractFetchDownloadService.context) {
++                                if (currentDownloadJobState.status != PAUSED) return@launch
++                                if (!fileExists && currentDownloadJobState.currentBytesCopied > 0) {
++                                    currentDownloadJobState.notifiedStopped = false
++                                    setDownloadJobStatus(currentDownloadJobState, FAILED)
++                                    return@launch
++                                }
++                                setDownloadJobStatus(currentDownloadJobState, DOWNLOADING)
+                             }
++                            blackQueue(currentDownloadJobState)
+                         }
+                         emitNotificationResumeFact()
+                         logger.debug("ACTION_RESUME for ${currentDownloadJobState.state.id}")
+@@ -437,6 +440,7 @@ abstract class AbstractFetchDownloadService : Service() {
+                         download.state,
+                         download.createdTime,
+                         style.notificationAccentColor,
++                        fileSizeFormatter,
+                     )
+                 FAILED ->
+                     DownloadNotification.createDownloadFailedNotification(
+@@ -444,6 +448,7 @@ abstract class AbstractFetchDownloadService : Service() {
+                         download.state,
+                         download.createdTime,
+                         style.notificationAccentColor,
++                        fileSizeFormatter,
+                     )
+                 COMPLETED -> {
+                     addToDownloadSystemDatabaseCompat(download.state, scope)
+@@ -539,14 +544,16 @@ abstract class AbstractFetchDownloadService : Service() {
+         }
+     }
+ 
+-    private fun prefetch(download: DownloadState, res: Response, input: InputStream): BlackTail? {
+-        if (!blackPrefs.getBoolean("ranges", false) || download.private || res.status != 200 ||
+-            blackPrefs.getInt("speed", 0) != 0 || blackPrefs.getBoolean("wifi", false) ||
+-            res.url != download.url || res.headers["Accept-Ranges"] != "bytes" ||
++    private fun prefetch(job: DownloadJobState, res: Response, input: InputStream): BlackRanges? {
++        val download = job.state
++        val parts = blackPrefs.getInt("parts", 8)
++        val wifi = blackPrefs.getBoolean("wifi", false)
++        val policy = res.headers["Cache-Control"]?.split(",")?.map { it.trim().lowercase() }.orEmpty()
++        if (parts !in setOf(2, 4, 8) || download.private || res.status != 200 ||
++            res.url != download.url || !res.headers["Accept-Ranges"].equals("bytes", true) ||
+             res.headers["Content-Encoding"] != null || res.headers["Set-Cookie"] != null ||
+-            res.headers["Vary"] != null || res.headers["Cache-Control"]?.split(",")?.none {
+-                it.trim().equals("public", true)
+-            } != false
++            res.headers["Vary"] != null || "public" !in policy ||
++            policy.any { it.startsWith("private") || it == "no-store" }
+         ) return null
+         val uri = android.net.Uri.parse(res.url)
+         if (uri.scheme != "https" || uri.host.isNullOrEmpty() || uri.userInfo != null ||
+@@ -556,11 +563,13 @@ abstract class AbstractFetchDownloadService : Service() {
+         if (size < 4194304L) return null
+         val tag = res.headers["ETag"] ?: return null
+         if (!tag.matches(Regex("\"[!#-~]{1,256}\""))) return null
+-        val start = size - minOf(size / 2, 4194304L)
+-        return BlackTail(input, start) {
++        val activeJob = job.job
++        val active = { getDownloadJobStatus(job) == DOWNLOADING && activeJob?.isCancelled != true }
++        return BlackRanges(input, size, parts, active) { start, end ->
++            if (wifi && !unmeteredWifi()) return@BlackRanges null
+             val request = Request(
+                 url = res.url,
+-                headers = MutableHeaders("Range" to "bytes=$start-", "If-Range" to tag, "Accept-Encoding" to "identity"),
++                headers = MutableHeaders("Range" to "bytes=$start-$end", "If-Range" to tag, "Accept-Encoding" to "identity"),
+                 cookiePolicy = Request.CookiePolicy.OMIT,
+                 redirect = Request.Redirect.MANUAL,
+                 connectTimeout = 8L to java.util.concurrent.TimeUnit.SECONDS,
+@@ -569,10 +578,11 @@ abstract class AbstractFetchDownloadService : Service() {
+             )
+             httpClient.fetch(request).use { part ->
+                 if (part.url != res.url || part.headers["Content-Encoding"] != null ||
+-                    part.headers["Content-Length"]?.toLongOrNull() != size - start
++                    part.status != 206 || part.headers["Set-Cookie"] != null ||
++                    part.headers["Content-Length"]?.toLongOrNull() != end - start + 1
+                 ) return@use null
+                 part.body.useStream {
+-                    BlackTail.validated(it, start, size, part.status, tag, part.headers["ETag"], part.headers["Content-Range"])
++                    BlackRanges.validated(it, start, end, size, part.status, tag, part.headers["ETag"], part.headers["Content-Range"])
+                 }
+             }
+         }
+@@ -584,6 +594,7 @@ abstract class AbstractFetchDownloadService : Service() {
+         try {
+             performDownload(currentDownloadJobState)
+         } catch (e: Exception) {
++            if (getDownloadJobStatus(currentDownloadJobState) != DOWNLOADING) return
+             logger.error("Unable to complete download for ${currentDownloadJobState.state.id} marked as FAILED", e)
+             setDownloadJobStatus(currentDownloadJobState, FAILED)
+         }
+@@ -842,13 +853,15 @@ abstract class AbstractFetchDownloadService : Service() {
+                 PROGRESS_UPDATE_INTERVAL,
+                 coroutineScope = ioScope,
+             ) { copiedBytes ->
+-                val newState = downloadJobState.state.copy(currentBytesCopied = copiedBytes)
+-                updateDownloadState(newState)
++                synchronized(context) {
++                    if (downloadJobState.status == DOWNLOADING) {
++                        updateDownloadState(downloadJobState.state.copy(currentBytesCopied = copiedBytes))
++                    }
++                }
+             }
+ 
+         var isInStreamClosed = false
+         // To ensure that we copy all files (even ones that don't have fileSize, we must NOT check < fileSize
+-        val pace = BlackPace(blackPrefs.getInt("speed", 0).coerceIn(0, 8192))
+         val wifi = blackPrefs.getBoolean("wifi", false)
+         var nextCheck = 0L
+         while (getDownloadJobStatus(downloadJobState) == DOWNLOADING) {
+@@ -873,14 +886,10 @@ abstract class AbstractFetchDownloadService : Service() {
+             if (bytesRead == -1) {
+                 break
+             }
+-            val delay = pace.waitMillis(bytesRead)
+-            if (delay > 0) Thread.sleep(delay)
+             if (getDownloadJobStatus(downloadJobState) != DOWNLOADING) break
++            outStream.write(data, 0, bytesRead)
+             downloadJobState.currentBytesCopied += bytesRead
+-
+             throttleUpdateDownload(downloadJobState.currentBytesCopied)
+-
+-            outStream.write(data, 0, bytesRead)
+         }
+         if (isInStreamClosed) {
+             // In cases where [download.response] is available and users with slow
+@@ -1079,7 +1088,7 @@ abstract class AbstractFetchDownloadService : Service() {
+                 shouldUseScopedStorage = shouldUseScopedStorage(),
+                 onUpdateState = ::updateDownloadState,
+                 block = { outStream ->
+-                    val part = if (append) null else prefetch(newDownloadState, response, inStream)
++                    val part = if (append) null else prefetch(currentDownloadJobState, response, inStream)
+                     part.use {
+                         copyInChunkStatus = copyInChunks(
+                             downloadJobState = currentDownloadJobState,
+diff --git a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/BlackTransfer.kt b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/BlackTransfer.kt
+index 19bd103..53f4a20 100644
+--- a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/BlackTransfer.kt
++++ b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/BlackTransfer.kt
+@@ -1,82 +1,162 @@
+ package mozilla.components.feature.downloads
+ 
+ import java.io.ByteArrayInputStream
++import java.io.EOFException
+ import java.io.InputStream
+-import java.util.concurrent.FutureTask
++import java.util.concurrent.Future
++import java.util.concurrent.LinkedBlockingQueue
++import java.util.concurrent.ThreadPoolExecutor
+ import java.util.concurrent.TimeUnit
++import java.util.concurrent.TimeoutException
+ 
+-internal class BlackPace(private val kib: Int, private val start: Long = System.nanoTime()) {
+-    private var total = 0L
+-
+-    fun waitMillis(count: Int, now: Long = System.nanoTime()): Long {
+-        if (kib <= 0) return 0
+-        total += count
+-        val due = total * 1000 / (kib * 1024L)
+-        return (due - (now - start) / 1_000_000).coerceAtLeast(0)
+-    }
+-}
+-
+-internal class BlackTail(
++/**
++ * First range uses the browser's original body. Additional verified ranges are committed in order,
++ * so the ordinary Android writer and the single-stream resume offset stay authoritative.
++ * Only one bounded window is retained. The original body remains a fallback on range failure.
++ */
++internal class BlackRanges(
+     private val source: InputStream,
+-    private var remaining: Long,
+-    fetch: () -> ByteArray?,
++    private val size: Long,
++    parts: Int,
++    private val active: () -> Boolean,
++    private val fetch: (Long, Long) -> ByteArray?,
+ ) : InputStream() {
+-    private val task = FutureTask<ByteArray?> { fetch() }
+-    private var tail: InputStream? = null
++    private data class Chunk(val start: Long, val end: Long, val task: Future<ByteArray?>)
++    private val pending = ArrayDeque<Chunk>()
++    private val width: Long
++    private var next: Long
++    private var position = 0L
++    private var fallback = false
++    private var current: ByteArrayInputStream? = null
++    @Volatile private var closed = false
+ 
+     init {
+-        Thread(task, "BlackRange").apply { isDaemon = true }.start()
++        require(parts in setOf(2, 4, 8) && size >= parts)
++        width = minOf(MAX_BLOCK, 1 + (size - 1) / parts)
++        next = width
++        repeat(parts - 1) { submit() }
++    }
++
++    private fun submit() {
++        if (next >= size || closed || !active()) return
++        val start = next
++        val end = start + minOf(size - start, width) - 1
++        next = end + 1
++        val task = pool.submit<ByteArray?> {
++            if (closed || !active()) null else fetch(start, end)
++        }
++        pending.addLast(Chunk(start, end, task))
++    }
++
++    private fun await(chunk: Chunk): ByteArray? {
++        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(25)
++        while (!closed && active() && System.nanoTime() - deadline < 0) {
++            try {
++                return chunk.task.get(150, TimeUnit.MILLISECONDS)?.takeIf {
++                    it.size.toLong() == chunk.end - chunk.start + 1
++                }
++            } catch (_: TimeoutException) {
++                // Check pause/cancel even while a remote server is stalled.
++            } catch (_: java.util.concurrent.ExecutionException) {
++                return null
++            } catch (_: java.util.concurrent.CancellationException) {
++                return null
++            } catch (_: InterruptedException) {
++                Thread.currentThread().interrupt()
++                return null
++            }
++        }
++        chunk.task.cancel(true)
++        return null
++    }
++
++    private fun stopWorkers() {
++        pending.forEach { it.task.cancel(true) }
++        pending.clear()
++    }
++
++    private fun resumeOriginal() {
++        stopWorkers()
++        fallback = true
++        var skip = position - width
++        if (skip <= 0) return
++        val scratch = ByteArray(32768)
++        while (skip > 0 && !closed && active()) {
++            val read = source.read(scratch, 0, minOf(skip, scratch.size.toLong()).toInt())
++            if (read <= 0) throw EOFException("Original body ended during fallback")
++            skip -= read
++        }
+     }
+ 
+     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+         if (length == 0) return 0
+-        if (remaining > 0) {
+-            val count = source.read(buffer, offset, minOf(length.toLong(), remaining).toInt())
+-            if (count > 0) remaining -= count
+-            return count
+-        }
+-        if (tail == null) {
+-            val bytes = try {
+-                task.get(2, TimeUnit.SECONDS)
+-            } catch (_: Exception) {
+-                task.cancel(true)
+-                null
++        if (closed || position >= size || !active()) return -1
++        if (!fallback && position >= width && current == null) {
++            val chunk = pending.firstOrNull() ?: return -1
++            check(chunk.start == position)
++            val bytes = await(chunk)
++            pending.removeFirst()
++            if (closed || !active()) return -1
++            if (bytes == null) {
++                resumeOriginal()
++                if (closed || !active()) return -1
++            } else {
++                current = ByteArrayInputStream(bytes)
+             }
+-            tail = bytes?.let { ByteArrayInputStream(it) } ?: source
+         }
+-        return requireNotNull(tail).read(buffer, offset, length)
++        val limit = if (position < width) width else size
++        val input = current ?: source
++        val count = input.read(buffer, offset, minOf(length.toLong(), limit - position).toInt())
++        if (count <= 0) return -1
++        position += count
++        if (current?.available() == 0) {
++            current = null
++            submit()
++        }
++        return count
+     }
+ 
+     override fun read(): Int {
+-        val one = ByteArray(1)
+-        return if (read(one) == -1) -1 else one[0].toInt() and 255
++        val byte = ByteArray(1)
++        return if (read(byte) < 0) -1 else byte[0].toInt() and 255
+     }
+ 
+     override fun close() {
+-        task.cancel(true)
++        closed = true
++        stopWorkers()
++        current = null
++        // The enclosing Response.useStream owns source.
+     }
+ 
+     companion object {
++        private const val MAX_BLOCK = 1048576L
++        private val pool by lazy {
++            ThreadPoolExecutor(7, 7, 15, TimeUnit.SECONDS, LinkedBlockingQueue<Runnable>()) { runnable: Runnable ->
++                Thread(runnable, "BlackRange").apply { isDaemon = true }
++            }.apply { allowCoreThreadTimeOut(true) }
++        }
++
+         fun validated(
+-            stream: InputStream,
+-            start: Long,
+-            size: Long,
+-            status: Int,
+-            expected: String,
+-            tag: String?,
+-            range: String?,
++            stream: InputStream, start: Long, end: Long, size: Long,
++            status: Int, expected: String, tag: String?, range: String?,
+         ): ByteArray? {
+-            if (status != 206 || expected != tag || range != "bytes $start-${size - 1}/$size") return null
+-            if (size - start !in 1L..4194304L) return null
+-            val data = ByteArray((size - start).toInt())
++            if (start < 0 || end < start || end >= size || end - start >= MAX_BLOCK) return null
++            if (status != 206 || expected != tag || range != "bytes $start-$end/$size") return null
++            val data = ByteArray((end - start + 1).toInt())
+             var offset = 0
+             while (offset < data.size) {
+                 if (Thread.currentThread().isInterrupted) return null
+-                val n = stream.read(data, offset, data.size - offset)
+-                if (n <= 0) return null
+-                offset += n
++                val count = stream.read(data, offset, data.size - offset)
++                if (count <= 0) return null
++                offset += count
+             }
+             return data.takeIf { stream.read() == -1 }
+         }
+     }
+ }
++
++internal fun blackPercent(copied: Long, total: Long?): Int? = when {
++    total == null || total <= 0L -> null
++    copied >= total -> 100
++    else -> (100.0 * copied.coerceAtLeast(0L) / total).toInt().coerceIn(0, 99)
++}
+diff --git a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/DownloadNotification.kt b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/DownloadNotification.kt
+index 1cd7cdf..3cb0899 100644
+--- a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/DownloadNotification.kt
++++ b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/DownloadNotification.kt
+@@ -129,6 +129,7 @@ internal object DownloadNotification {
+         downloadState: DownloadState,
+         createdTime: Long,
+         notificationAccentColor: Int,
++        progressFormatter: FileSizeFormatter? = null,
+     ): Notification {
+         val channelId = ensureChannelExists(context)
+         val fileName = downloadState.fileName?.truncateMiddle(MAX_FILENAME_LENGTH).orEmpty()
+@@ -137,7 +138,8 @@ internal object DownloadNotification {
+             .setSmallIcon(R.drawable.mozac_feature_download_ic_download)
+             .setContentTitle(fileName)
+             .setContentText(
+-                context.applicationContext.getString(R.string.mozac_feature_downloads_paused_notification_text)
++                context.applicationContext.getString(R.string.mozac_feature_downloads_paused_notification_text) +
++                    (progressFormatter?.let { " · " + downloadState.getProgress(it) } ?: "")
+             )
+             .setColor(ContextCompat.getColor(context, notificationAccentColor))
+             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+@@ -186,6 +188,7 @@ internal object DownloadNotification {
+         downloadState: DownloadState,
+         createdTime: Long,
+         notificationAccentColor: Int,
++        progressFormatter: FileSizeFormatter? = null,
+     ): Notification {
+         val channelId = ensureChannelExists(context)
+         val fileName = downloadState.fileName?.truncateMiddle(MAX_FILENAME_LENGTH).orEmpty()
+@@ -194,7 +197,8 @@ internal object DownloadNotification {
+             .setSmallIcon(R.drawable.mozac_feature_download_ic_download_failed)
+             .setContentTitle(fileName)
+             .setContentText(
+-                context.applicationContext.getString(R.string.mozac_feature_downloads_failed_notification_text2)
++                context.applicationContext.getString(R.string.mozac_feature_downloads_failed_notification_text2) +
++                    (progressFormatter?.let { " · " + downloadState.getProgress(it) } ?: "")
+             )
+             .setColor(ContextCompat.getColor(context, notificationAccentColor))
+             .setCategory(NotificationCompat.CATEGORY_ERROR)
+@@ -352,7 +356,7 @@ internal fun DownloadState.getProgress(fileSizeFormatter: FileSizeFormatter): St
+     return if (isIndeterminate()) {
+         fileSizeFormatter.formatSizeInBytes(currentBytesCopied)
+     } else {
+-        "${fileSizeFormatter.formatSizeInBytes(currentBytesCopied)} / " +
++        "${blackPercent(currentBytesCopied, contentLength)}% · ${fileSizeFormatter.formatSizeInBytes(currentBytesCopied)} / " +
+             fileSizeFormatter.formatSizeInBytes(contentLength!!)
+     }
+ }
+diff --git a/mobile/android/android-components/components/feature/downloads/src/test/java/mozilla/components/feature/downloads/BlackTransferTest.kt b/mobile/android/android-components/components/feature/downloads/src/test/java/mozilla/components/feature/downloads/BlackTransferTest.kt
+index 7012b6c..f12bea8 100644
+--- a/mobile/android/android-components/components/feature/downloads/src/test/java/mozilla/components/feature/downloads/BlackTransferTest.kt
++++ b/mobile/android/android-components/components/feature/downloads/src/test/java/mozilla/components/feature/downloads/BlackTransferTest.kt
+@@ -1,34 +1,56 @@
+ package mozilla.components.feature.downloads
+ 
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.AtomicInteger
+ import org.junit.Assert.*
+ import org.junit.Test
+ 
+ class BlackTransferTest {
+-    private val first = byteArrayOf(1, 2, 3)
+-    private val second = byteArrayOf(4, 5, 6)
+-    private val complete = first + second
+-
+-    @Test fun usesOnlyValidatedTail() {
+-        val source = (first + byteArrayOf(0, 0, 0)).inputStream()
+-        BlackTail(source, 3) {
+-            BlackTail.validated(second.inputStream(), 3, 6, 206, "e", "e", "bytes 3-5/6")
+-        }.use { assertArrayEquals(complete, it.readBytes()) }
+-        assertEquals(3, source.available())
++    private val source = ByteArray(64003) { (it % 239).toByte() }
++    private fun part(data: ByteArray, start: Long, end: Long) =
++        data.copyOfRange(start.toInt(), end.toInt() + 1)
++
++    @Test fun eightPartsRunTogetherAndCommitInOrder() {
++        val started = CountDownLatch(7)
++        val all = AtomicInteger()
++        val primary = source.inputStream()
++        BlackRanges(primary, source.size.toLong(), 8, { true }) { start, end ->
++            started.countDown()
++            if (started.await(3, TimeUnit.SECONDS)) all.incrementAndGet()
++            part(source, start, end)
++        }.use {
++            assertArrayEquals(source, it.readBytes())
++            assertEquals(7, all.get())
++            assertEquals(source.size - (source.size + 7) / 8, primary.available())
++        }
++    }
++
++    @Test fun fallbackAfterSeveralSuccessfulRanges() {
++        val primary = source.inputStream()
++        BlackRanges(primary, source.size.toLong(), 8, { true }) { start, end ->
++            if (start > 24002) null else part(source, start, end)
++        }.use { assertArrayEquals(source, it.readBytes()) }
++        assertEquals(0, primary.available())
+     }
+ 
+     @Test fun originalIsAvailableOnError() {
+-        BlackTail(complete.inputStream(), 3) { throw java.io.IOException() }.use {
+-            assertArrayEquals(complete, it.readBytes())
+-        }
+-        BlackTail(complete.inputStream(), 3) { null }.use {
+-            for (byte in complete) assertEquals(byte.toInt(), it.read())
++        BlackRanges(source.inputStream(), source.size.toLong(), 4, { true }) { _, _ ->
++            throw java.io.IOException()
++        }.use { assertArrayEquals(source, it.readBytes()) }
++        BlackRanges(source.inputStream(), source.size.toLong(), 2, { true }) { _, _ ->
++            byteArrayOf(1)
++        }.use {
++            for (byte in source) assertEquals(byte.toInt() and 255, it.read())
+             assertEquals(-1, it.read())
+         }
+     }
+ 
+     @Test fun neverMixRepresentations() {
++        val second = byteArrayOf(4, 5, 6)
+         fun parse(bytes: ByteArray = second, status: Int = 206, tag: String? = "a", range: String? = "bytes 3-5/6") =
+-            BlackTail.validated(bytes.inputStream(), 3, 6, status, "a", tag, range)
++            BlackRanges.validated(bytes.inputStream(), 3, 5, 6, status, "a", tag, range)
++        assertArrayEquals(second, parse())
+         assertNull(parse(status = 200))
+         assertNull(parse(status = 302))
+         assertNull(parse(tag = "b"))
+@@ -37,23 +59,48 @@ class BlackTransferTest {
+         assertNull(parse(range = "bytes 3-5/7"))
+         assertNull(parse(range = null))
+         assertNull(parse(bytes = second.copyOf(2)))
+-        assertNull(parse(bytes = complete))
++        assertNull(parse(bytes = second.copyOf(4)))
+     }
+ 
+-    @Test fun boundaries() {
+-        val data = ByteArray(65539) { (it % 251).toByte() }
+-        for (split in listOf(1, 100, 32767, 32768, 32769, data.size - 1)) {
+-            BlackTail(data.copyOf(split).inputStream(), split.toLong()) {
+-                data.copyOfRange(split, data.size)
+-            }.use { assertArrayEquals(data, it.readBytes()) }
++    @Test fun slidingWindowStaysBounded() {
++        val big = ByteArray(9 * 1048576 + 17) { (it % 251).toByte() }
++        for (parts in listOf(2, 4, 8)) {
++            val requests = AtomicInteger()
++            BlackRanges(big.inputStream(), big.size.toLong(), parts, { true }) { start, end ->
++                if (end - start < 1048576) requests.incrementAndGet()
++                part(big, start, end)
++            }.use { assertArrayEquals(big, it.readBytes()) }
++            assertEquals(9, requests.get())
++        }
++    }
++
++    @Test fun cancellationInterruptsRangeWait() {
++        val block = CountDownLatch(1)
++        val running = CountDownLatch(1)
++        val finished = CountDownLatch(1)
++        val active = java.util.concurrent.atomic.AtomicBoolean(true)
++        BlackRanges(source.inputStream(), source.size.toLong(), 2, active::get) { _, _ ->
++            running.countDown()
++            try { block.await(4, TimeUnit.SECONDS) } finally { finished.countDown() }
++            null
++        }.use {
++            assertTrue(running.await(2, TimeUnit.SECONDS))
++            val first = ByteArray((source.size + 1) / 2)
++            assertEquals(first.size, it.read(first))
++            val stop = Thread { Thread.sleep(100); active.set(false) }
++            stop.start()
++            assertEquals(-1, it.read())
++            stop.join()
+         }
++        assertTrue(finished.await(1, TimeUnit.SECONDS))
+     }
+ 
+-    @Test fun speedUsesMonotonicTime() {
+-        val pace = BlackPace(64, 0)
+-        assertEquals(500L, pace.waitMillis(32768, 0L))
+-        assertEquals(250L, pace.waitMillis(32768, 750000000L))
+-        assertEquals(0L, pace.waitMillis(32768, 2000000000L))
+-        assertEquals(0L, BlackPace(0, 0).waitMillis(16384, 0L))
++    @Test fun percentages() {
++        assertNull(blackPercent(150L, null))
++        assertNull(blackPercent(0L, 0L))
++        assertEquals(0, blackPercent(-1L, 100L))
++        assertEquals(37, blackPercent(3L, 8L))
++        assertEquals(99, blackPercent(Long.MAX_VALUE - 1L, Long.MAX_VALUE))
++        assertEquals(100, blackPercent(120L, 100L))
+     }
+ }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/compose/list/ListItem.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/compose/list/ListItem.kt
+index 0f9a22f..06abaae 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/compose/list/ListItem.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/compose/list/ListItem.kt
+@@ -736,6 +736,7 @@ fun SelectableListItem(
+     afterListItemAction: @Composable RowScope.() -> Unit,
+     belowListItemContent: @Composable ColumnScope.() -> Unit = {},
+     showSelectableItemAfter: Boolean = false,
++    maxDescriptionLines: Int = 1,
+ ) {
+     val selectableItem: @Composable RowScope.() -> Unit = {
+         SelectableItemIcon(
+@@ -752,6 +753,7 @@ fun SelectableListItem(
+     ListItem(
+         label = label,
+         description = description,
++        maxDescriptionLines = maxDescriptionLines,
+         modifier = modifier,
+         colors = ListItemDefaults.colors(supportingColor = descriptionTextColor),
+         belowListItemContent = belowListItemContent,
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/downloads/listscreen/ui/FileListItem.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/downloads/listscreen/ui/FileListItem.kt
+index 64679db..ae3dc59 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/downloads/listscreen/ui/FileListItem.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/downloads/listscreen/ui/FileListItem.kt
+@@ -153,7 +153,11 @@ private fun FileListItemMainContent(
+ 
+     SelectableListItem(
+         label = fileItem.fileName ?: fileItem.url,
+-        description = fileItem.description,
++        description = when (val status = fileItem.status) {
++            is FileItem.Status.Downloading -> withPercent(status.progress, fileItem.description)
++            is FileItem.Status.Paused -> withPercent(status.progress, fileItem.description)
++            else -> fileItem.description
++        },
+         icon = if (isFailed) iconsR.drawable.mozac_ic_critical_24 else fileItem.icon,
+         isSelected = isSelected,
+         modifier =
+@@ -170,6 +174,7 @@ private fun FileListItemMainContent(
+         descriptionTextColor = tint,
+         iconTint = tint,
+         labelOverflow = TextOverflow.MiddleEllipsis,
++        maxDescriptionLines = 4,
+         afterListItemAction = {
+             if (areAfterListItemIconsVisible) {
+                 AfterListItemAction(
+@@ -190,6 +195,11 @@ private fun FileListItemMainContent(
+     )
+ }
+ 
++private fun withPercent(progress: Float?, description: String): String {
++    if (progress == null || !progress.isFinite()) return description
++    return "${(progress.coerceIn(0f, 1f) * 100).toInt()}% · $description"
++}
++
+ @Composable
+ private fun FileListItemProgressIndicator(status: FileItem.Status) {
+     when (status) {
+@@ -269,7 +279,40 @@ private fun AfterListItemAction(
+         }
+     }
+ 
+-    Spacer(modifier = Modifier.width(24.dp))
++    val cancellable = fileItem.status is FileItem.Status.Downloading || fileItem.status is FileItem.Status.Paused
++    if (cancellable) {
++        var confirm by remember(fileItem.id) { mutableStateOf(false) }
++        IconButton(
++            onClick = { confirm = true },
++            contentDescription = stringResource(R.string.black_cancel),
++        ) {
++            Icon(
++                painter = painterResource(iconsR.drawable.mozac_ic_cross_24),
++                contentDescription = null,
++                tint = MaterialTheme.colorScheme.error,
++            )
++        }
++        if (confirm) {
++            androidx.compose.material3.AlertDialog(
++                onDismissRequest = { confirm = false },
++                title = { androidx.compose.material3.Text(stringResource(R.string.black_cancel)) },
++                text = { androidx.compose.material3.Text(fileItem.fileName.orEmpty()) },
++                confirmButton = {
++                    androidx.compose.material3.TextButton(onClick = {
++                        confirm = false
++                        onDeleteClick(fileItem, false)
++                    }) { androidx.compose.material3.Text(stringResource(R.string.black_cancel)) }
++                },
++                dismissButton = {
++                    androidx.compose.material3.TextButton(onClick = { confirm = false }) {
++                        androidx.compose.material3.Text(stringResource(R.string.black_keep))
++                    }
++                },
++            )
++        }
++    } else {
++        Spacer(modifier = Modifier.width(24.dp))
++    }
+ 
+     IconButton(
+         onClick = { menuExpanded = true },
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index 13b5459..373414f 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -79,4 +79,5 @@
+     <string name="black_cancel">لغو دانلود</string>
+     <string name="black_options_note">منطقهٔ زمانی، نمای فهرستی و سه تنظیم دانلود ذخیره می‌شوند. رمز حداقل ۱۰ نویسه باشد. کوکی‌ها و حساب‌ها ذخیره نمی‌شوند.</string>
+     <string name="black_options_confirm">تنظیمات این پروفایل جایگزین شوند؟ سپس مرورگر را دوباره اجرا کنید.\n\nمنطقهٔ زمانی — %1$s\nنمایش فهرستی — %2$s\nدانلود هم‌زمان — %3$d\nبخش‌های هر فایل — %4$d\nفقط وای‌فای — %5$s</string>
++    <string name="black_keep">ادامهٔ نگهداری فایل</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index 71c3de6..6ac29c7 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -79,4 +79,5 @@
+     <string name="black_cancel">Cancel download</string>
+     <string name="black_options_note">Save time zone, list view and three download options. Use 10 or more characters. Cookies and accounts are excluded.</string>
+     <string name="black_options_confirm">Replace these preferences for this profile? Restart the browser afterwards.\n\nTime zone — %1$s\nList view — %2$s\nSimultaneous downloads — %3$d\nParts per file — %4$d\nWi-Fi only — %5$s</string>
++    <string name="black_keep">Keep download</string>
+ </resources>

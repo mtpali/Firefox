@@ -1,0 +1,585 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index fb12ce1..c945b92 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -50,11 +50,11 @@ android {
+             arg("room.schemaLocation", "$projectDir/schemas".toString())
+         }
+ 
+-        applicationId "com.firefoxblack.browser.v4"
++        applicationId "com.firefoxblack.browser.v5"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+-        versionCode 4
+-        versionName "162.0.1-black.4"
++        versionCode 5
++        versionName "162.0.1-black.5"
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         testInstrumentationRunnerArguments clearPackageData: 'true'
+@@ -70,7 +70,7 @@ android {
+         // This should be the base URL used to call the AMO API.
+         buildConfigField "String", "AMO_SERVER_URL", "\"https://services.addons.mozilla.org\""
+ 
+-        def deepLinkSchemeValue = secondBlackProfile ? "firefoxblack-four-second" : "firefoxblack-four"
++        def deepLinkSchemeValue = secondBlackProfile ? "firefoxblack-five-second" : "firefoxblack-five"
+         buildConfigField "String", "DEEP_LINK_SCHEME", "\"$deepLinkSchemeValue\""
+ 
+         manifestPlaceholders = [
+diff --git a/mobile/android/fenix/app/src/main/AndroidManifest.xml b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+index 8ea0a86..1b8d2b0 100644
+--- a/mobile/android/fenix/app/src/main/AndroidManifest.xml
++++ b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+@@ -7,8 +7,8 @@
+     xmlns:tools="http://schemas.android.com/tools">
+ 
+     <queries>
+-        <package android:name="com.firefoxblack.browser.v4.debug" />
+-        <package android:name="com.firefoxblack.browser.v4.second.debug" />
++        <package android:name="com.firefoxblack.browser.v5.debug" />
++        <package android:name="com.firefoxblack.browser.v5.second.debug" />
+     </queries>
+ 
+     <uses-permission android:name="android.permission.INTERNET" />
+@@ -110,9 +110,6 @@
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+ 
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -126,9 +123,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <!--
+@@ -148,9 +142,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -164,9 +155,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -180,9 +168,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -196,9 +181,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -212,9 +194,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -228,9 +207,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -244,9 +220,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <!-- Gradient icons -->
+@@ -262,9 +235,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -278,9 +248,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -294,9 +261,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -310,9 +274,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -326,9 +287,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -342,9 +300,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -358,9 +313,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <!-- Themed/alternative icons -->
+@@ -376,9 +328,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -392,9 +341,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -408,9 +354,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -424,9 +367,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -440,9 +380,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -456,9 +393,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <activity-alias
+@@ -472,9 +406,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+         <activity-alias
+             android:name="${applicationId}.AppCool"
+@@ -487,9 +418,6 @@
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+-            <meta-data
+-                android:name="android.app.shortcuts"
+-                android:resource="@xml/shortcuts" />
+         </activity-alias>
+ 
+         <!--
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt
+index c1f4ab5..495ff3e 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt
+@@ -201,6 +201,11 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
+ 
+     override fun onCreate() {
+         super.onCreate()
++        if (isMainProcess()) {
++            applicationScope.launch(IO) {
++                getSharedPreferences("black_tools", 0).contains("zone")
++            }
++        }
+         initializeFenixProcess()
+     }
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt
+index 170f5c6..bf83c68 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt
+@@ -117,7 +117,6 @@ import org.mozilla.fenix.browser.browsingmode.BrowsingMode
+ import org.mozilla.fenix.browser.browsingmode.BrowsingModeManager
+ import org.mozilla.fenix.browser.browsingmode.DefaultBrowsingModeManager
+ import org.mozilla.fenix.components.DefaultHomepageAsANewTabPreferenceRepository
+-import org.mozilla.fenix.components.DefaultShortcutManagerCompatWrapper
+ import org.mozilla.fenix.components.accounts.FenixFxAEntryPoint
+ import org.mozilla.fenix.components.appstate.AppAction
+ import org.mozilla.fenix.components.appstate.AppAction.ShareAction
+@@ -143,7 +142,6 @@ import org.mozilla.fenix.debugsettings.ui.FenixOverlay
+ import org.mozilla.fenix.downloads.DownloadSnackbar
+ import org.mozilla.fenix.e2e.EdgeToEdgeFragmentLifecycleCallbacks
+ import org.mozilla.fenix.experiments.ResearchSurfaceDialogFragment
+-import org.mozilla.fenix.experiments.UninstallSurveyManager
+ import org.mozilla.fenix.ext.alreadyOnDestination
+ import org.mozilla.fenix.ext.breadcrumb
+ import org.mozilla.fenix.ext.components
+@@ -432,10 +430,6 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
+         )
+     }
+ 
+-    private val uninstallSurveyManager by lazy {
+-        UninstallSurveyManager(this, DefaultShortcutManagerCompatWrapper())
+-    }
+-
+     private val privacyReportNotificationScheduler by lazy {
+         PrivacyReportNotificationScheduler(
+             applicationContext = applicationContext,
+@@ -763,14 +757,6 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
+             onBackPressedCallback = onBackPressedCallback,
+         )
+ 
+-        lifecycleScope.launch(IO) {
+-            uninstallSurveyManager.updateUninstallSurveyShortcut()
+-        }
+-
+-        if (components.settings.uninstallSurveyFeatureFlagEnabled) {
+-            uninstallSurveyManager.showUninstallSurvey(intent, navHost.navController)
+-        }
+-
+         restorePendingSendToDevicesTab(savedInstanceState)
+ 
+         StartupTimeline.onActivityCreateEndHome(this) // DO NOT MOVE ANYTHING BELOW HERE.
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
+index b6ac83c..d955d4c 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
+@@ -9,7 +9,10 @@ import androidx.compose.foundation.combinedClickable
+ import androidx.compose.foundation.lazy.LazyColumn
+ import androidx.compose.foundation.lazy.itemsIndexed
+ import androidx.compose.foundation.layout.heightIn
+-import androidx.compose.runtime.DisposableEffect
++import androidx.compose.runtime.produceState
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.channels.Channel
++import kotlinx.coroutines.withContext
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.foundation.interaction.MutableInteractionSource
+ import androidx.compose.foundation.layout.Arrangement
+@@ -180,14 +183,24 @@ fun TopSites(
+                 .testTag(TopSitesTestTag.TOP_SITES)
+                 .padding(horizontal = horizontalMargin)
+     ) {
+-        val prefs = LocalContext.current.applicationContext.getSharedPreferences("black_tools", 0)
+-        var listMode by remember(prefs) { mutableStateOf(prefs.getBoolean("list", false)) }
+-        DisposableEffect(prefs) {
+-            val listener = SharedPreferences.OnSharedPreferenceChangeListener { store, key ->
+-                if (key == "list" || key == null) listMode = store.getBoolean("list", false)
++        val app = LocalContext.current.applicationContext
++        val listMode by produceState(initialValue = false, key1 = app) {
++            // A cold SharedPreferences read can block. Neither composition nor the listener reads disk.
++            withContext(Dispatchers.IO) {
++                val prefs = app.getSharedPreferences("black_tools", 0)
++                val changes = Channel<Unit>(Channel.CONFLATED)
++                val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
++                    if (key == null || key == "list") changes.trySend(Unit)
++                }
++                prefs.registerOnSharedPreferenceChangeListener(listener)
++                try {
++                    changes.trySend(Unit)
++                    for (ignored in changes) value = prefs.getBoolean("list", false)
++                } finally {
++                    prefs.unregisterOnSharedPreferenceChangeListener(listener)
++                    changes.close()
++                }
+             }
+-            prefs.registerOnSharedPreferenceChangeListener(listener)
+-            onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+         }
+         if (listMode) {
+             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+index 823e3e8..96a70a6 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+@@ -67,8 +67,8 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             group.addPreference(row)
+             return row
+         }
+-        val first = "com.firefoxblack.browser.v4.debug"
+-        val second = "com.firefoxblack.browser.v4.second.debug"
++        val first = "com.firefoxblack.browser.v5.debug"
++        val second = "com.firefoxblack.browser.v5.second.debug"
+         if (context.packageName == first || context.packageName == second) {
+             val primary = context.packageName == first
+             val target = if (primary) second else first
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
+index 7681527..60a7d47 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
+@@ -4,6 +4,11 @@
+ 
+ package org.mozilla.fenix.settings
+ 
++import androidx.lifecycle.lifecycleScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++
+ import android.content.Context
+ import android.os.Bundle
+ import androidx.annotation.VisibleForTesting
+@@ -70,11 +75,19 @@ class HomeSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
+ 
+     private fun setupPreferences() {
+         findPreference<SwitchPreferenceCompat>("black_home_list")?.apply {
+-            val prefs = requireContext().applicationContext.getSharedPreferences("black_tools", 0)
+-            isChecked = prefs.getBoolean("list", false)
+-            setOnPreferenceChangeListener { _, value ->
+-                prefs.edit().putBoolean("list", value as Boolean).apply()
+-                true
++            isEnabled = false
++            val app = requireContext().applicationContext
++            lifecycleScope.launch {
++                val (store, mode) = withContext(Dispatchers.IO) {
++                    val store = app.getSharedPreferences("black_tools", 0)
++                    store to store.getBoolean("list", false)
++                }
++                isChecked = mode
++                setOnPreferenceChangeListener { _, newValue ->
++                    store.edit().putBoolean("list", newValue as Boolean).apply()
++                    true
++                }
++                isEnabled = true
+             }
+         }
+         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_show_top_sites).apply {
+diff --git a/mobile/android/fenix/app/src/main/res/drawable/ic_static_password_shortcut.xml b/mobile/android/fenix/app/src/main/res/drawable/ic_static_password_shortcut.xml
+deleted file mode 100644
+index 5e4ec4a..0000000
+--- a/mobile/android/fenix/app/src/main/res/drawable/ic_static_password_shortcut.xml
++++ /dev/null
+@@ -1,9 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<!-- This Source Code Form is subject to the terms of the Mozilla Public
+-   - License, v. 2.0. If a copy of the MPL was not distributed with this
+-   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+-
+-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+-    <background android:drawable="@color/static_shortcut_background"/>
+-    <foreground android:drawable="@drawable/ic_static_lock"/>
+-</adaptive-icon>
+diff --git a/mobile/android/fenix/app/src/main/res/drawable/ic_static_shortcut_private_tab.xml b/mobile/android/fenix/app/src/main/res/drawable/ic_static_shortcut_private_tab.xml
+deleted file mode 100644
+index 0fc4919..0000000
+--- a/mobile/android/fenix/app/src/main/res/drawable/ic_static_shortcut_private_tab.xml
++++ /dev/null
+@@ -1,9 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<!-- This Source Code Form is subject to the terms of the Mozilla Public
+-   - License, v. 2.0. If a copy of the MPL was not distributed with this
+-   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+-
+-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+-    <background android:drawable="@color/static_shortcut_background"/>
+-    <foreground android:drawable="@drawable/ic_static_shortcut_private_tab_foreground"/>
+-</adaptive-icon>
+diff --git a/mobile/android/fenix/app/src/main/res/drawable/ic_static_shortcut_private_tab_foreground.xml b/mobile/android/fenix/app/src/main/res/drawable/ic_static_shortcut_private_tab_foreground.xml
+deleted file mode 100644
+index 0b22e26..0000000
+--- a/mobile/android/fenix/app/src/main/res/drawable/ic_static_shortcut_private_tab_foreground.xml
++++ /dev/null
+@@ -1,18 +0,0 @@
+-<!-- This Source Code Form is subject to the terms of the Mozilla Public
+-   - License, v. 2.0. If a copy of the MPL was not distributed with this
+-   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:width="108dp"
+-    android:height="108dp"
+-    android:viewportWidth="196.36363"
+-    android:viewportHeight="196.36363">
+-  <group android:translateX="44.18182"
+-      android:translateY="44.18182">
+-    <path
+-        android:pathData="M98.6 38.1a24.6 24.6 0 0 0-35.9-3L57 40.5h-6L45.3 35a24.6 24.6 0 0 0-36 3c-1 4.4 0.7 20.6 1.6 23.2 2 10.3 10.4 18 20.5 18 5 0 9.6-2 13.2-5.2l2.2-1.9c4-3.5 10-3.5 14-0.1l3.4 2.7c3.5 2.8 7.7 4.5 12.4 4.5 10 0 18.5-7.7 20.4-18 1-2.6 2.8-18.7 1.6-23.2zM44.1 54.2c-2.4 2.6-6.2 4.3-10.4 4.3s-7.9-1.7-10.3-4.3a3.7 3.7 0 0 1 0-4.9c2.4-2.6 6.2-4.3 10.4-4.3s7.9 1.7 10.3 4.3a3.7 3.7 0 0 1 0 4.9zm40.5 0c-2.4 2.6-6.2 4.3-10.3 4.3s-8-1.7-10.4-4.3a3.7 3.7 0 0 1 0-4.9c2.4-2.6 6.2-4.3 10.4-4.3s7.9 1.7 10.3 4.3a3.7 3.7 0 0 1 0 4.9z"
+-        android:strokeWidth="1"
+-        android:fillColor="#312A65"
+-        android:fillType="evenOdd"
+-        android:strokeColor="#00000000"/>
+-  </group>
+-</vector>
+diff --git a/mobile/android/fenix/app/src/main/res/drawable/ic_static_shortcut_tab.xml b/mobile/android/fenix/app/src/main/res/drawable/ic_static_shortcut_tab.xml
+deleted file mode 100644
+index 2351ce2..0000000
+--- a/mobile/android/fenix/app/src/main/res/drawable/ic_static_shortcut_tab.xml
++++ /dev/null
+@@ -1,9 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<!-- This Source Code Form is subject to the terms of the Mozilla Public
+-   - License, v. 2.0. If a copy of the MPL was not distributed with this
+-   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+-
+-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+-    <background android:drawable="@color/static_shortcut_background"/>
+-    <foreground android:drawable="@drawable/ic_static_shortcut_tab_foreground"/>
+-</adaptive-icon>
+diff --git a/mobile/android/fenix/app/src/main/res/drawable/ic_static_shortcut_tab_foreground.xml b/mobile/android/fenix/app/src/main/res/drawable/ic_static_shortcut_tab_foreground.xml
+deleted file mode 100644
+index 1cd4da1..0000000
+--- a/mobile/android/fenix/app/src/main/res/drawable/ic_static_shortcut_tab_foreground.xml
++++ /dev/null
+@@ -1,18 +0,0 @@
+-<!-- This Source Code Form is subject to the terms of the Mozilla Public
+-   - License, v. 2.0. If a copy of the MPL was not distributed with this
+-   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:width="108dp"
+-    android:height="108dp"
+-    android:viewportWidth="234.78261"
+-    android:viewportHeight="234.78261">
+-  <group android:translateX="63.391304"
+-      android:translateY="63.391304">
+-    <path
+-        android:pathData="M86.625 57.375c0.931 0 1.778-0.378 2.385-0.99A3.36 3.36 0 0 0 90 54a3.376 3.376 0 0 0-3.375-3.375h-25.65l-3.6-3.6v-25.65a3.376 3.376 0 0 0-6.75 0v25.65l-3.6 3.6h-25.65a3.376 3.376 0 0 0 0 6.75h25.65l3.6 3.6v25.65A3.376 3.376 0 0 0 54 90c0.931 0 1.778-0.378 2.385-0.99a3.36 3.36 0 0 0 0.99-2.385v-25.65l3.6-3.6h25.65z"
+-        android:strokeWidth="1"
+-        android:fillColor="#312A65"
+-        android:fillType="evenOdd"
+-        android:strokeColor="#00000000"/>
+-  </group>
+-</vector>
+diff --git a/mobile/android/fenix/app/src/main/res/xml/shortcuts.xml b/mobile/android/fenix/app/src/main/res/xml/shortcuts.xml
+deleted file mode 100644
+index fb28b57..0000000
+--- a/mobile/android/fenix/app/src/main/res/xml/shortcuts.xml
++++ /dev/null
+@@ -1,37 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<!-- This Source Code Form is subject to the terms of the Mozilla Public
+-   - License, v. 2.0. If a copy of the MPL was not distributed with this
+-   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+-
+-<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+-    <shortcut
+-        android:shortcutId="password_manager"
+-        android:enabled="true"
+-        android:icon="@drawable/ic_static_password_shortcut"
+-        android:shortcutShortLabel="@string/home_screen_shortcut_passwords">
+-        <intent
+-            android:action="org.mozilla.fenix.OPEN_PASSWORD_MANAGER"
+-            android:targetPackage="org.mozilla.fenix"
+-            android:targetClass="org.mozilla.fenix.IntentReceiverActivity" />
+-    </shortcut>
+-    <shortcut
+-        android:shortcutId="open_new_tab"
+-        android:enabled="true"
+-        android:icon="@drawable/ic_static_shortcut_tab"
+-        android:shortcutShortLabel="@string/home_screen_shortcut_open_new_tab_2">
+-        <intent
+-            android:action="org.mozilla.fenix.OPEN_TAB"
+-            android:targetPackage="org.mozilla.fenix"
+-            android:targetClass="org.mozilla.fenix.IntentReceiverActivity" />
+-    </shortcut>
+-    <shortcut
+-        android:shortcutId="open_new_private_tab"
+-        android:enabled="true"
+-        android:icon="@drawable/ic_static_shortcut_private_tab"
+-        android:shortcutShortLabel="@string/home_screen_shortcut_open_new_private_tab_2">
+-        <intent
+-            android:action="org.mozilla.fenix.OPEN_PRIVATE_TAB"
+-            android:targetPackage="org.mozilla.fenix"
+-            android:targetClass="org.mozilla.fenix.IntentReceiverActivity" />
+-    </shortcut>
+-</shortcuts>

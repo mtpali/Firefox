@@ -1,0 +1,395 @@
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+index 96a70a6..0e7e376 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+@@ -55,45 +55,32 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+     private val prefs get() = context.components.settings.preferences
+ 
+     fun install() {
+-        val group = PreferenceCategory(context)
+-        group.title = "Firefox Black"
+-        group.order = -100
+-        host.preferenceScreen.addPreference(group)
++        val app = context.applicationContext
++        val screen = host.preferenceScreen
++        host.lifecycleScope.launch {
++            withContext(Dispatchers.IO) {
++                app.getSharedPreferences("black_tools", 0).contains("list")
++                app.components.settings.preferences.contains(FPP)
++            }
++            if (host.isAdded && host.preferenceScreen === screen) installLoaded()
++        }
++    }
++
++    private fun installLoaded() {
++        val category = PreferenceCategory(context).apply {
++            title = "Firefox Black"
++            order = -100
++        }
++        host.preferenceScreen.addPreference(category)
++        val group = BlackGroups(category)
+         fun option(title: Int, action: () -> Unit): Preference {
+             val row = Preference(context)
+             row.setTitle(title)
+             row.isIconSpaceReserved = false
+             row.setOnPreferenceClickListener { action(); true }
+-            group.addPreference(row)
++            group.add(row, title)
+             return row
+         }
+-        val first = "com.firefoxblack.browser.v5.debug"
+-        val second = "com.firefoxblack.browser.v5.second.debug"
+-        if (context.packageName == first || context.packageName == second) {
+-            val primary = context.packageName == first
+-            val target = if (primary) second else first
+-            val manager = context.packageManager
+-            if (manager.getLaunchIntentForPackage(target) != null &&
+-                manager.checkSignatures(context.packageName, target) == android.content.pm.PackageManager.SIGNATURE_MATCH
+-            ) {
+-                val title = if (primary) R.string.black_second else R.string.black_first
+-                option(title) {
+-                    val pm = context.packageManager
+-                    val intent = pm.getLaunchIntentForPackage(target)
+-                    if (intent != null && intent.component?.packageName == target &&
+-                        pm.checkSignatures(context.packageName, target) == android.content.pm.PackageManager.SIGNATURE_MATCH
+-                    ) {
+-                        try {
+-                            host.startActivity(intent)
+-                        } catch (_: android.content.ActivityNotFoundException) {
+-                            message(R.string.black_install)
+-                        }
+-                    } else {
+-                        message(R.string.black_install)
+-                    }
+-                }.setSummary(R.string.black_separate)
+-            }
+-        }
+         val agent = option(R.string.black_agent) { chooseAgent() }
+         agent.setSummary(R.string.black_agent_note)
+         val privacy = SwitchPreferenceCompat(context)
+@@ -113,7 +100,7 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             message(R.string.black_restart)
+             true
+         }
+-        group.addPreference(privacy)
++        group.add(privacy, R.string.black_fpp)
+         BlackTools(host, group).install()
+         option(R.string.black_options_save) { if (!busy) saveOptions.launch("settings.fblack") }
+             .setSummary(R.string.black_options_note)
+@@ -289,9 +276,8 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             config.zone.ifEmpty { context.getString(R.string.black_default) },
+             flag(config.list),
+             config.parallel,
+-            if (config.speed == 0) context.getString(R.string.black_unlimited) else config.speed.toString(),
++            config.parts,
+             flag(config.wifi),
+-            flag(config.ranges),
+         )
+         MaterialAlertDialogBuilder(context)
+             .setTitle(R.string.black_options_load)
+@@ -301,8 +287,7 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+                 if (!host.isResumed) return@setPositiveButton
+                 store.edit().putString("zone", config.zone.ifEmpty { null })
+                     .putBoolean("list", config.list).putInt("parallel", config.parallel)
+-                    .putInt("speed", config.speed).putBoolean("wifi", config.wifi)
+-                    .putBoolean("ranges", config.ranges).apply()
++                    .putInt("parts", config.parts).putBoolean("wifi", config.wifi).apply()
+                 message(R.string.black_restart)
+                 host.findNavController().navigateUp()
+             }.show()
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
+index 6c43039..73f8c50 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
+@@ -14,7 +14,7 @@ import java.util.UUID
+ import org.mozilla.fenix.R
+ import org.mozilla.fenix.ext.components
+ 
+-internal class BlackTools(private val host: PreferenceFragmentCompat, private val group: PreferenceCategory) {
++internal class BlackTools(private val host: PreferenceFragmentCompat, private val group: BlackGroups) {
+     private val context get() = host.requireContext()
+     private val prefs = context.applicationContext.getSharedPreferences("black_tools", 0)
+     private val core get() = context.components.core
+@@ -28,7 +28,7 @@ internal class BlackTools(private val host: PreferenceFragmentCompat, private va
+         entry.setTitle(title)
+         entry.summary = note
+         entry.setOnPreferenceClickListener { action(it); true }
+-        group.addPreference(entry)
++        group.add(entry, title)
+     }
+ 
+     private fun toggle(key: String, title: Int, note: Int) {
+@@ -42,11 +42,11 @@ internal class BlackTools(private val host: PreferenceFragmentCompat, private va
+             prefs.edit().putBoolean(key, value as Boolean).apply()
+             true
+         }
+-        group.addPreference(entry)
++        group.add(entry, title)
+     }
+ 
+     private fun number(key: String, title: Int, values: List<Int>, default: Int) {
+-        val names = values.map { if (it == 0) context.getString(R.string.black_unlimited) else it.toString() }
++        val names = values.map { it.toString() }
+         row(title, names[values.indexOf(prefs.getInt(key, default)).coerceAtLeast(0)]) { entry ->
+             dialog(title).setItems(names.toTypedArray()) { _, i ->
+                 prefs.edit().putInt(key, values[i]).apply()
+@@ -72,9 +72,8 @@ internal class BlackTools(private val host: PreferenceFragmentCompat, private va
+         }
+         toggle("list", R.string.black_list, R.string.black_list_note)
+         number("parallel", R.string.black_parallel, (1..4).toList(), 2)
+-        number("speed", R.string.black_speed, listOf(0, 64, 128, 256, 512, 1024, 2048, 4096, 8192), 0)
++        number("parts", R.string.black_parts, listOf(1, 2, 4, 8), 8)
+         toggle("wifi", R.string.black_wifi, R.string.black_wifi_note)
+-        toggle("ranges", R.string.black_ranges, R.string.black_ranges_note)
+         row(R.string.black_forms, context.getString(R.string.black_forms_note)) {
+             dialog(R.string.black_forms).setMessage(R.string.black_forms_note).setPositiveButton(android.R.string.ok, null).show()
+         }
+@@ -148,3 +147,59 @@ internal class BlackTools(private val host: PreferenceFragmentCompat, private va
+             }.show()
+     }
+ }
++
++/** The section rows remain visible. At most one group of children is expanded. */
++internal class BlackGroups(private val parent: PreferenceCategory) {
++    private val sections = listOf(
++        R.string.black_group_profiles, R.string.black_group_downloads, R.string.black_group_browser,
++        R.string.black_group_phone, R.string.black_group_backup,
++    )
++    private val headers = mutableMapOf<Int, Preference>()
++    private val children = mutableMapOf<Int, MutableList<Preference>>()
++    private var expanded: Int? = null
++
++    init {
++        sections.forEachIndexed { index, title ->
++            val header = Preference(parent.context).apply {
++                isIconSpaceReserved = false
++                order = index * 100
++                setOnPreferenceClickListener {
++                    expanded = title.takeUnless { expanded == title }
++                    refresh()
++                    true
++                }
++            }
++            headers[title] = header
++            parent.addPreference(header)
++        }
++        refresh()
++    }
++
++    private fun refresh() {
++        val context = parent.context
++        for ((key, header) in headers) {
++            val open = expanded == key
++            header.title = (if (open) "−  " else "+  ") + context.getString(key)
++            if (key == R.string.black_group_downloads) {
++                header.summary = context.getString(R.string.black_parts_note)
++            }
++            children[key]?.forEach { it.isVisible = open }
++        }
++    }
++
++    fun add(row: Preference, title: Int) {
++        val section = when (title) {
++            R.string.black_profiles, R.string.black_spaces -> R.string.black_group_profiles
++            R.string.black_parts, R.string.black_parallel, R.string.black_wifi -> R.string.black_group_downloads
++            R.string.black_pin_export, R.string.black_pin_import, R.string.black_pin_migrate -> R.string.black_group_phone
++            R.string.black_links, R.string.black_restore_links, R.string.black_export, R.string.black_import,
++            R.string.black_options_save, R.string.black_options_load -> R.string.black_group_backup
++            else -> R.string.black_group_browser
++        }
++        val siblings = children.getOrPut(section) { mutableListOf() }
++        row.order = headers.getValue(section).order + siblings.size + 1
++        row.isVisible = expanded == section
++        siblings.add(row)
++        parent.addPreference(row)
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/PortablePreferences.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/PortablePreferences.kt
+index 8f37e2b..a665324 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/PortablePreferences.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/PortablePreferences.kt
+@@ -11,14 +11,13 @@ internal data class PortablePreferences(
+     val zone: String,
+     val list: Boolean,
+     val parallel: Int,
+-    val speed: Int,
++    val parts: Int,
+     val wifi: Boolean,
+-    val ranges: Boolean,
+ ) {
+     init {
+         require(zone.isEmpty() || zone == "UTC" || ("/" in zone && zone in TimeZone.getAvailableIDs()))
+         require(parallel in 1..4)
+-        require(speed in setOf(0, 64, 128, 256, 512, 1024, 2048, 4096, 8192))
++        require(parts in setOf(1, 2, 4, 8))
+     }
+ 
+     fun encode(password: CharArray): ByteArray {
+@@ -27,9 +26,10 @@ internal data class PortablePreferences(
+             it.writeUTF(zone)
+             it.writeBoolean(list)
+             it.writeInt(parallel)
+-            it.writeInt(speed)
++            it.writeInt(0) // Reserved Black 4 rate field. Never apply a limit.
+             it.writeBoolean(wifi)
+-            it.writeBoolean(ranges)
++            it.writeBoolean(parts > 1)
++            it.writeByte(parts)
+         }
+         return ShortcutArchive.seal(bytes.toByteArray(), password, ShortcutArchive.Kind.SETTINGS)
+     }
+@@ -38,9 +38,17 @@ internal data class PortablePreferences(
+         fun decode(stream: InputStream, password: CharArray): PortablePreferences {
+             val raw = ShortcutArchive.unseal(stream, password, ShortcutArchive.Kind.SETTINGS)
+             return DataInputStream(raw.inputStream()).use {
+-                val result = PortablePreferences(
+-                    it.readUTF(), it.readBoolean(), it.readInt(), it.readInt(), it.readBoolean(), it.readBoolean(),
+-                )
++                val zone = it.readUTF()
++                val list = it.readBoolean()
++                val parallel = it.readInt()
++                it.readInt() // Ignore the old rate cap, including on imported backups.
++                val wifi = it.readBoolean()
++                val oldRanges = it.readBoolean()
++                val parts = when (val encoded = it.read()) {
++                    -1 -> if (oldRanges) 2 else 1
++                    else -> encoded
++                }
++                val result = PortablePreferences(zone, list, parallel, parts, wifi)
+                 require(it.read() == -1)
+                 result
+             }
+@@ -50,9 +58,8 @@ internal data class PortablePreferences(
+             values["zone"] as? String ?: "",
+             values["list"] as? Boolean ?: false,
+             values["parallel"] as? Int ?: 2,
+-            values["speed"] as? Int ?: 0,
++            values["parts"] as? Int ?: 8,
+             values["wifi"] as? Boolean ?: false,
+-            values["ranges"] as? Boolean ?: false,
+         )
+     }
+ }
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index 9bf8c76..13b5459 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -30,12 +30,8 @@
+     <string name="black_close">ابتدا همهٔ تب‌های این فضا را ببندید.</string>
+     <string name="black_timezone">منطقهٔ زمانی سایت‌ها</string>
+     <string name="black_parallel">تعداد دانلود هم‌زمان پس از راه‌اندازی مجدد</string>
+-    <string name="black_speed">سرعت هر دانلود به کیبی‌بایت بر ثانیه</string>
+-    <string name="black_unlimited">نامحدود</string>
+     <string name="black_wifi">توقف خارج از وای‌فای نامحدود</string>
+     <string name="black_wifi_note">هنگام ذخیره بررسی می‌شود. درخواست اولیه ممکن است اینترنت همراه مصرف کند. ادامه را دستی بزنید.</string>
+-    <string name="black_ranges">دانلود دوبخشی</string>
+-    <string name="black_ranges_note">برای فایل‌های عمومی سازگار HTTPS تا ۴ مگابایت انتهای فایل را هم‌زمان می‌گیرد. محدودیت سرعت و وای‌فای باید خاموش باشد.</string>
+     <string name="black_forms">گذرواژه و کد پیامک</string>
+     <string name="black_forms_note">هنگام تایپ، در فیلدهای سازگار از دکمهٔ چشم استفاده کنید. اگر سرویس تکمیل خودکار اندروید پشتیبانی کند، در فیلد استاندارد کد یک‌بارمصرف پیشنهاد می‌دهد. برنامه به پیامک دسترسی ندارد.</string>
+     <string name="black_links">پشتیبان نشانک‌ها و تب‌های باز</string>
+@@ -69,10 +65,18 @@
+     <string name="black_migrate_note">فایل shortcuts.fblack یا links.fblack را انتخاب کنید. رمز آن را بزنید و آدرس‌های دلخواه را به صفحهٔ اصلی گوشی اضافه کنید. فقط لینک‌های وب خوانده می‌شوند.</string>
+     <string name="black_options_save">پشتیبان تنظیمات Black</string>
+     <string name="black_options_load">بازیابی تنظیمات Black</string>
+-    <string name="black_options_note">منطقهٔ زمانی، حالت نمایش میانبرها و چهار تنظیم دانلود این پروفایل ذخیره می‌شود. رمز حداقل ۱۰ نویسه باشد. کوکی‌ها، حساب‌ها و تنظیمات حریم خصوصی ذخیره نمی‌شوند.</string>
+     <string name="black_options_fail">فایل تنظیمات و رمز آن را بررسی کنید.</string>
+     <string name="black_options_saved">تنظیمات ذخیره شد.</string>
+     <string name="black_on">روشن</string>
+     <string name="black_off">خاموش</string>
+-    <string name="black_options_confirm">این تنظیمات در پروفایل فعلی جایگزین شوند؟ سپس مرورگر را دوباره اجرا کنید.\n\nمنطقهٔ زمانی — %1$s\nنمایش فهرستی — %2$s\nدانلود هم‌زمان — %3$d\nحد سرعت (کیبی‌بایت بر ثانیه) — %4$s\nفقط وای‌فای — %5$s\nدانلود دوقسمتی — %6$s</string>
++    <string name="black_group_profiles">پروفایل‌ها و فضاهای سایت</string>
++    <string name="black_group_downloads">مدیریت دانلود</string>
++    <string name="black_group_browser">مرور و حریم خصوصی</string>
++    <string name="black_group_phone">میانبرهای صفحهٔ گوشی</string>
++    <string name="black_group_backup">پشتیبان‌های مرورگر</string>
++    <string name="black_parts">تعداد بخش‌های هر فایل</string>
++    <string name="black_parts_note">بدون سقف سرعت. تا ۸ بخش برای فایل‌های عمومی سازگارِ HTTPS. سایر دانلودها تک‌اتصالی هستند.</string>
++    <string name="black_cancel">لغو دانلود</string>
++    <string name="black_options_note">منطقهٔ زمانی، نمای فهرستی و سه تنظیم دانلود ذخیره می‌شوند. رمز حداقل ۱۰ نویسه باشد. کوکی‌ها و حساب‌ها ذخیره نمی‌شوند.</string>
++    <string name="black_options_confirm">تنظیمات این پروفایل جایگزین شوند؟ سپس مرورگر را دوباره اجرا کنید.\n\nمنطقهٔ زمانی — %1$s\nنمایش فهرستی — %2$s\nدانلود هم‌زمان — %3$d\nبخش‌های هر فایل — %4$d\nفقط وای‌فای — %5$s</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index 5d60665..71c3de6 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -30,12 +30,8 @@
+     <string name="black_close">Close all tabs in this container first.</string>
+     <string name="black_timezone">Time zone for websites</string>
+     <string name="black_parallel">Simultaneous downloads after restart</string>
+-    <string name="black_speed">Speed per download in KiB/s</string>
+-    <string name="black_unlimited">Unlimited</string>
+     <string name="black_wifi">Pause outside unmetered Wi-Fi</string>
+     <string name="black_wifi_note">Checks while saving. Initial requests can still use mobile data. Resume manually on Wi-Fi.</string>
+-    <string name="black_ranges">Two-part download</string>
+-    <string name="black_ranges_note">Preload up to 4 MiB from the end of eligible public HTTPS files. Requires unlimited speed and Wi-Fi restriction off.</string>
+     <string name="black_forms">Passwords and SMS codes</string>
+     <string name="black_forms_note">Use the eye in supported password fields while typing. Android Autofill can suggest codes in one-time-code fields if your service supports it. Black has no SMS access.</string>
+     <string name="black_links">Back up bookmarks and open tabs</string>
+@@ -69,10 +65,18 @@
+     <string name="black_migrate_note">Choose a shortcuts.fblack or links.fblack file, enter its password and select addresses to add to this phone. Only web links are imported.</string>
+     <string name="black_options_save">Back up Black preferences</string>
+     <string name="black_options_load">Restore Black preferences</string>
+-    <string name="black_options_note">Saves the time zone, shortcut layout and four download options for this profile. Use a password of at least 10 characters. Cookies, accounts and privacy settings are excluded.</string>
+     <string name="black_options_fail">Check the preferences file and password.</string>
+     <string name="black_options_saved">Preferences saved.</string>
+     <string name="black_on">On</string>
+     <string name="black_off">Off</string>
+-    <string name="black_options_confirm">Replace these preferences in the current profile? Restart the browser afterwards.\n\nTime zone — %1$s\nList view — %2$s\nParallel downloads — %3$d\nSpeed limit (KiB/s) — %4$s\nWi-Fi only — %5$s\nTwo-part downloads — %6$s</string>
++    <string name="black_group_profiles">Profiles and site spaces</string>
++    <string name="black_group_downloads">Download manager</string>
++    <string name="black_group_browser">Browsing and privacy</string>
++    <string name="black_group_phone">Phone home screen shortcuts</string>
++    <string name="black_group_backup">Browser backups</string>
++    <string name="black_parts">Parts per file</string>
++    <string name="black_parts_note">No speed limit. Up to 8 parts for compatible public HTTPS files. Other downloads use one connection.</string>
++    <string name="black_cancel">Cancel download</string>
++    <string name="black_options_note">Save time zone, list view and three download options. Use 10 or more characters. Cookies and accounts are excluded.</string>
++    <string name="black_options_confirm">Replace these preferences for this profile? Restart the browser afterwards.\n\nTime zone — %1$s\nList view — %2$s\nSimultaneous downloads — %3$d\nParts per file — %4$d\nWi-Fi only — %5$s</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/PortablePreferencesTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/PortablePreferencesTest.kt
+index 9910899..c003f53 100644
+--- a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/PortablePreferencesTest.kt
++++ b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/PortablePreferencesTest.kt
+@@ -7,7 +7,7 @@ import org.junit.Test
+ 
+ class PortablePreferencesTest {
+     private val password = "test-only-phrase".toCharArray()
+-    private val options = PortablePreferences("Asia/Tehran", true, 3, 256, true, false)
++    private val options = PortablePreferences("Asia/Tehran", true, 3, 8, true)
+ 
+     @Test fun portableRoundTrip() {
+         val data = options.encode(password)
+@@ -21,15 +21,29 @@ class PortablePreferencesTest {
+ 
+     @Test fun onlyKnownSettings() {
+         val values = mapOf("space-id" to "ignored", "unrelated" to true, "zone" to "UTC", "list" to true)
+-        assertEquals(PortablePreferences("UTC", true, 2, 0, false, false), PortablePreferences.from(values))
+-        assertEquals(PortablePreferences("", false, 2, 0, false, false), PortablePreferences.from(emptyMap<String, Any>()))
++        assertEquals(PortablePreferences("UTC", true, 2, 8, false), PortablePreferences.from(values))
++        assertEquals(PortablePreferences("", false, 2, 8, false), PortablePreferences.from(emptyMap<String, Any>()))
++    }
++
++    @Test fun importLegacyRateIsIgnored() {
++        val data = java.io.ByteArrayOutputStream()
++        java.io.DataOutputStream(data).use {
++            it.writeUTF("UTC")
++            it.writeBoolean(true)
++            it.writeInt(2)
++            it.writeInt(64)
++            it.writeBoolean(false)
++            it.writeBoolean(true)
++        }
++        val legacy = ShortcutArchive.seal(data.toByteArray(), password, ShortcutArchive.Kind.SETTINGS)
++        assertEquals(PortablePreferences("UTC", true, 2, 2, false), PortablePreferences.decode(legacy.inputStream(), password))
+     }
+ 
+     @Test fun rejectInvalidSettings() {
+         assertThrows(Exception::class.java) { options.copy(zone = "Invalid/Nowhere") }
+         assertThrows(Exception::class.java) { options.copy(parallel = 0) }
+-        assertThrows(Exception::class.java) { options.copy(speed = -1) }
++        assertThrows(Exception::class.java) { options.copy(parts = -1) }
+         assertThrows(Exception::class.java) { options.copy(parallel = 50) }
+-        assertThrows(Exception::class.java) { options.copy(speed = 777) }
++        assertThrows(Exception::class.java) { options.copy(parts = 777) }
+     }
+ }
