@@ -1,0 +1,195 @@
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/HomeFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/HomeFragment.kt
+index a0e0c53..0ca1980 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/HomeFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/HomeFragment.kt
+@@ -204,7 +204,6 @@ import org.mozilla.fenix.termsofuse.store.PrivacyNoticeBannerStore
+ import org.mozilla.fenix.termsofuse.store.PrivacyNoticeBannerTelemetryMiddleware
+ import org.mozilla.fenix.termsofuse.store.Surface
+ import org.mozilla.fenix.theme.FirefoxTheme
+-import org.mozilla.fenix.trackingprotection.TrackersBlockedFeature
+ import org.mozilla.fenix.utils.Settings
+ import org.mozilla.fenix.utils.allowUndo
+ import org.mozilla.fenix.utils.getUndoDelay
+@@ -309,7 +308,6 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
+     private val snackbarBinding = ViewBoundFeatureWrapper<SnackbarBinding>()
+     private val showReviewPromptBinding = ViewBoundFeatureWrapper<ShowReviewPromptBinding>()
+     private val topSitesBinding = ViewBoundFeatureWrapper<TopSitesBinding>()
+-    private val trackersBlockedFeature = ViewBoundFeatureWrapper<TrackersBlockedFeature>()
+     private val ipProtectionWarningBinding = ViewBoundFeatureWrapper<IPProtectionWarningBinding>()
+     private val continuousOnboardingFeature = ViewBoundFeatureWrapper<ContinuousOnboardingFeature>()
+ 
+@@ -579,7 +577,6 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
+         initMessagingFeature(view = view)
+         initTopSitesBinding(view = view)
+         initRecentTabsListFeature(view = view)
+-        initPrivacyReportFeature(view = view)
+         initBookmarksFeature(view = view)
+         initSwipeToSwitchTabs(view)
+         initHistoryMetadataFeature(view = view)
+@@ -1433,22 +1430,6 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
+         }
+     }
+ 
+-    private fun initPrivacyReportFeature(view: View) {
+-        if (requireComponents.settings.showPrivacyReportFeature) {
+-            trackersBlockedFeature.set(
+-                feature =
+-                    TrackersBlockedFeature(
+-                        browserStore = requireComponents.core.store,
+-                        appStore = requireComponents.appStore,
+-                        currentSessionId = requireComponents.core.store.state.selectedTabId,
+-                        trackingProtectionUseCases = requireComponents.useCases.trackingProtectionUseCases,
+-                    ),
+-                owner = viewLifecycleOwner,
+-                view = view,
+-            )
+-        }
+-    }
+-
+     private fun initBookmarksFeature(view: View) {
+         if (requireComponents.settings.showBookmarksHomeFeature) {
+             bookmarksFeature.set(
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/Homepage.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/Homepage.kt
+index 08025f6..aebcd1b 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/Homepage.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/Homepage.kt
+@@ -56,7 +56,6 @@ import org.mozilla.fenix.GleanMetrics.History
+ import org.mozilla.fenix.GleanMetrics.HomeBookmarks
+ import org.mozilla.fenix.GleanMetrics.RecentlyVisitedHomepage
+ import org.mozilla.fenix.R
+-import org.mozilla.fenix.components.appstate.AppAction
+ import org.mozilla.fenix.components.appstate.AppAction.ShortcutAction
+ import org.mozilla.fenix.components.appstate.setup.checklist.SetupChecklistState
+ import org.mozilla.fenix.components.components
+@@ -110,7 +109,6 @@ import org.mozilla.fenix.home.topsites.ui.AddShortcutBottomSheet
+ import org.mozilla.fenix.home.topsites.ui.AddShortcutDialog
+ import org.mozilla.fenix.home.ui.HomepageTestTag.HOMEPAGE
+ import org.mozilla.fenix.theme.FirefoxTheme
+-import org.mozilla.fenix.trackingprotection.TrackersBlockedCard
+ import org.mozilla.fenix.utils.isLargeScreenSize
+ import org.mozilla.fenix.wallpapers.WallpaperTheme
+ 
+@@ -217,22 +215,6 @@ internal fun Homepage(
+                         is HomepageState.Normal -> {
+                             val context = LocalContext.current
+ 
+-                            LaunchedEffect(showLongfoxAnimation) {
+-                                if (showLongfoxAnimation) {
+-                                    with(context.components) {
+-                                        settings.longfoxPeekAnimationShownCount++
+-                                        appStore.dispatch(AppAction.UpdateShowFoxPeekAnimation(false))
+-                                    }
+-                                }
+-                            }
+-
+-                            val longfoxEntryPointShown = longfoxEnabled && showPrivacyReport
+-                            LaunchedEffect(longfoxEntryPointShown) {
+-                                if (longfoxEntryPointShown) {
+-                                    interactor.onLongfoxEntryPointShown()
+-                                }
+-                            }
+-
+                             if (middleSearchState.searchBarEnabled) {
+                                 LaunchedEffect(middleSearchState.searchBarVisible) {
+                                     onMiddleSearchBarVisibilityChanged(middleSearchState.searchBarVisible)
+@@ -265,17 +247,6 @@ internal fun Homepage(
+                                 )
+                             }
+ 
+-                            if (showPrivacyReport) {
+-                                TrackersBlockedCard(
+-                                    trackersBlockedCount = trackersBlockedCount,
+-                                    onPrivacyReportTapped = interactor::onPrivacyReportTapped,
+-                                    onLongfoxEntryPointClicked = interactor::onLongfoxEntryPointClicked,
+-                                    modifier = Modifier.padding(top = 16.dp),
+-                                    longfoxEnabled = longfoxEnabled,
+-                                    showLongfoxAnimation = showLongfoxAnimation,
+-                                )
+-                            }
+-
+                             if (sportsWidgetState.isShown) {
+                                 SportsWidget(
+                                     state = sportsWidgetState,
+@@ -289,7 +260,7 @@ internal fun Homepage(
+                                 RecentTabsSection(
+                                     interactor = interactor,
+                                     recentTabs = recentTabs,
+-                                    reducedTopSpacing = showPrivacyReport && showLongfoxAnimation,
++                                    reducedTopSpacing = false,
+                                 )
+ 
+                                 when (val syncedTabState = recentSyncedTabSectionState) {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/tabstray/ui/TabManagementFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/tabstray/ui/TabManagementFragment.kt
+index 542e293..a02f170 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/tabstray/ui/TabManagementFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/tabstray/ui/TabManagementFragment.kt
+@@ -130,7 +130,6 @@ import org.mozilla.fenix.tabstray.ui.tabstray.TabsTray
+ import org.mozilla.fenix.tabstray.ui.theme.TabManagerThemeProvider
+ import org.mozilla.fenix.theme.FirefoxTheme
+ import org.mozilla.fenix.theme.ThemeManager
+-import org.mozilla.fenix.trackingprotection.TrackersBlockedFeature
+ import org.mozilla.fenix.utils.Settings
+ import org.mozilla.fenix.utils.getSnackbarTimeout
+ 
+@@ -153,7 +152,6 @@ class TabManagementFragment : Fragment() {
+     private val pbmLockStatusBinding = ViewBoundFeatureWrapper<PbmLockStatusBinding>()
+     private val secureTabManagerBinding = ViewBoundFeatureWrapper<SecureTabManagerBinding>()
+     private val syncedTabsIntegration = ViewBoundFeatureWrapper<SyncedTabsIntegration>()
+-    private val trackersBlockedFeature = ViewBoundFeatureWrapper<TrackersBlockedFeature>()
+     private lateinit var snackbarHostState: SnackbarHostState
+ 
+     private val animationDurationMs = 200
+@@ -259,11 +257,9 @@ class TabManagementFragment : Fragment() {
+         tabManagerInteractor = DefaultTabManagerInteractor(controller = tabManagerController)
+ 
+         val settings = requireComponents.settings
+-        val showPrivacyReport = settings.showPrivacyReportInTabManager
+ 
+         return content {
+             val state by tabsTrayStore.stateFlow.collectAsState()
+-            val appState by requireComponents.appStore.stateFlow.collectAsState()
+             snackbarHostState = remember { SnackbarHostState() }
+             SideEffect(Unit) {
+                 requireComponents.appStore.state.wasLastTabClosedPrivate?.let { isPrivate ->
+@@ -271,12 +267,6 @@ class TabManagementFragment : Fragment() {
+                     requireComponents.appStore.dispatch(AppAction.TabStripAction.UpdateLastTabClosed(null))
+                 }
+             }
+-            val trackersBlockedCount =
+-                when (showPrivacyReport) {
+-                    true -> appState.blockedTrackersState.trackersBlockedCount
+-                    false -> null
+-                }
+-
+             BackHandler {
+                 when {
+                     tabsTrayStore.state.mode is TabsTrayState.Mode.Select -> {
+@@ -363,7 +353,7 @@ class TabManagementFragment : Fragment() {
+                             getEntryProvider(
+                                 state = state,
+                                 handleTabClick = handleTabClick,
+-                                trackersBlockedCount = trackersBlockedCount,
++                                trackersBlockedCount = null,
+                             ),
+                     )
+                 }
+@@ -849,19 +839,6 @@ class TabManagementFragment : Fragment() {
+             view = view,
+         )
+ 
+-        if (requireComponents.settings.showPrivacyReportInTabManager) {
+-            trackersBlockedFeature.set(
+-                feature =
+-                    TrackersBlockedFeature(
+-                        browserStore = requireComponents.core.store,
+-                        appStore = requireComponents.appStore,
+-                        currentSessionId = requireComponents.core.store.state.selectedTabId,
+-                        trackingProtectionUseCases = requireComponents.useCases.trackingProtectionUseCases,
+-                    ),
+-                owner = this,
+-                view = view,
+-            )
+-        }
+ 
+         setFragmentResultListener(ShareFragment.RESULT_KEY) { _, _ ->
+             dismissTabManager()
