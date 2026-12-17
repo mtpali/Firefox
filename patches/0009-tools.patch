@@ -1,0 +1,293 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index fbb5a07..0dd7c2f 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -50,11 +50,11 @@ android {
+             arg("room.schemaLocation", "$projectDir/schemas".toString())
+         }
+ 
+-        applicationId "com.firefoxblack.browser"
++        applicationId "com.firefoxblack.browser.lab"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+-        versionCode 2
+-        versionName "162.0.1-black.2"
++        versionCode 3
++        versionName "162.0.1-black.3"
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         testInstrumentationRunnerArguments clearPackageData: 'true'
+@@ -70,7 +70,7 @@ android {
+         // This should be the base URL used to call the AMO API.
+         buildConfigField "String", "AMO_SERVER_URL", "\"https://services.addons.mozilla.org\""
+ 
+-        def deepLinkSchemeValue = secondBlackProfile ? "firefoxblack-second" : "firefoxblack-dev"
++        def deepLinkSchemeValue = secondBlackProfile ? "firefoxblack-lab-second" : "firefoxblack-lab"
+         buildConfigField "String", "DEEP_LINK_SCHEME", "\"$deepLinkSchemeValue\""
+ 
+         manifestPlaceholders = [
+@@ -115,7 +115,7 @@ android {
+             shrinkResources = false
+             minifyEnabled = false
+             applicationIdSuffix = secondBlackProfile ? ".second.debug" : ".debug"
+-            manifestPlaceholders["blackLabel"] = secondBlackProfile ? "Firefox Black 2" : "@string/app_name"
++            manifestPlaceholders["blackLabel"] = secondBlackProfile ? "Firefox Black 3 B" : "Firefox Black 3"
+             resValue "bool", "IS_DEBUG", "true"
+             pseudoLocalesEnabled = false
+         }
+diff --git a/mobile/android/fenix/app/src/main/AndroidManifest.xml b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+index 75029f8..c538f07 100644
+--- a/mobile/android/fenix/app/src/main/AndroidManifest.xml
++++ b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+@@ -7,8 +7,8 @@
+     xmlns:tools="http://schemas.android.com/tools">
+ 
+     <queries>
+-        <package android:name="com.firefoxblack.browser.debug" />
+-        <package android:name="com.firefoxblack.browser.second.debug" />
++        <package android:name="com.firefoxblack.browser.lab.debug" />
++        <package android:name="com.firefoxblack.browser.lab.second.debug" />
+     </queries>
+ 
+     <uses-permission android:name="android.permission.INTERNET" />
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+index d8466d7..c5ecf30 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+@@ -45,8 +45,8 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             group.addPreference(row)
+             return row
+         }
+-        val first = "com.firefoxblack.browser.debug"
+-        val second = "com.firefoxblack.browser.second.debug"
++        val first = "com.firefoxblack.browser.lab.debug"
++        val second = "com.firefoxblack.browser.lab.second.debug"
+         if (context.packageName == first || context.packageName == second) {
+             val primary = context.packageName == first
+             val target = if (primary) second else first
+@@ -87,6 +87,7 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             true
+         }
+         group.addPreference(privacy)
++        BlackTools(host, group).install()
+         option(R.string.black_export) { if (!busy) create.launch("shortcuts.fblack") }
+         option(R.string.black_import) { if (!busy) open.launch(arrayOf("*/*")) }
+     }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
+new file mode 100644
+index 0000000..1d7e236
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
+@@ -0,0 +1,146 @@
++package org.mozilla.fenix.settings
++
++import android.text.InputFilter
++import android.widget.EditText
++import android.widget.Toast
++import androidx.navigation.fragment.findNavController
++import androidx.preference.Preference
++import androidx.preference.PreferenceCategory
++import androidx.preference.PreferenceFragmentCompat
++import androidx.preference.SwitchPreferenceCompat
++import com.google.android.material.dialog.MaterialAlertDialogBuilder
++import java.util.TimeZone
++import java.util.UUID
++import org.mozilla.fenix.R
++import org.mozilla.fenix.ext.components
++
++internal class BlackTools(private val host: PreferenceFragmentCompat, private val group: PreferenceCategory) {
++    private val context get() = host.requireContext()
++    private val prefs = context.getSharedPreferences("black_tools", 0)
++    private val core get() = context.components.core
++    private val tabs get() = context.components.useCases.tabsUseCases
++    private fun dialog(title: Int) = MaterialAlertDialogBuilder(context).setTitle(title)
++    private fun toast(id: Int) = Toast.makeText(context, id, Toast.LENGTH_LONG).show()
++
++    private fun row(title: Int, note: String, action: (Preference) -> Unit) {
++        val entry = Preference(context)
++        entry.isIconSpaceReserved = false
++        entry.setTitle(title)
++        entry.summary = note
++        entry.setOnPreferenceClickListener { action(it); true }
++        group.addPreference(entry)
++    }
++
++    private fun toggle(key: String, title: Int, note: Int) {
++        val entry = SwitchPreferenceCompat(context)
++        entry.isPersistent = false
++        entry.isIconSpaceReserved = false
++        entry.setTitle(title)
++        entry.setSummary(note)
++        entry.isChecked = prefs.getBoolean(key, false)
++        entry.setOnPreferenceChangeListener { _, value ->
++            prefs.edit().putBoolean(key, value as Boolean).apply()
++            true
++        }
++        group.addPreference(entry)
++    }
++
++    private fun number(key: String, title: Int, values: List<Int>, default: Int) {
++        val names = values.map { if (it == 0) context.getString(R.string.black_unlimited) else it.toString() }
++        row(title, names[values.indexOf(prefs.getInt(key, default)).coerceAtLeast(0)]) { entry ->
++            dialog(title).setItems(names.toTypedArray()) { _, i ->
++                prefs.edit().putInt(key, values[i]).apply()
++                entry.summary = names[i]
++                if (key == "parallel") toast(R.string.black_restart)
++            }.show()
++        }
++    }
++
++    fun install() {
++        row(R.string.black_spaces, context.getString(R.string.black_spaces_note)) { spaces() }
++        val system = context.getString(R.string.black_default)
++        row(R.string.black_timezone, prefs.getString("zone", null) ?: system) { entry ->
++            val zones = listOf(system, "UTC") + TimeZone.getAvailableIDs().filter { "/" in it }.sorted()
++            dialog(R.string.black_timezone).setItems(zones.toTypedArray()) { _, i ->
++                prefs.edit().putString("zone", zones[i].takeIf { i > 0 }).apply()
++                entry.summary = zones[i]
++                toast(R.string.black_restart)
++            }.show()
++        }
++        number("parallel", R.string.black_parallel, (1..4).toList(), 2)
++        number("speed", R.string.black_speed, listOf(0, 64, 128, 256, 512, 1024, 2048, 4096, 8192), 0)
++        toggle("wifi", R.string.black_wifi, R.string.black_wifi_note)
++        toggle("ranges", R.string.black_ranges, R.string.black_ranges_note)
++        row(R.string.black_forms, context.getString(R.string.black_forms_note)) {
++            dialog(R.string.black_forms).setMessage(R.string.black_forms_note).setPositiveButton(android.R.string.ok, null).show()
++        }
++    }
++
++    private fun names() = prefs.all.filterKeys { it.startsWith("space-") }
++        .mapValues { it.value.toString() }.toList().sortedBy { it.second }
++
++    private fun spaces() {
++        val all = names()
++        val labels = listOf(context.getString(R.string.black_create)) + all.map { (id, name) ->
++            "$name  ·  ${core.store.state.tabs.count { it.contextId == id }}"
++        }
++        dialog(R.string.black_spaces).setItems(labels.toTypedArray()) { _, index ->
++            if (index == 0) edit("space-" + UUID.randomUUID(), "") else {
++                val (id, name) = all[index - 1]
++                manage(id, name)
++            }
++        }.show()
++    }
++
++    private fun edit(id: String, name: String) {
++        val field = EditText(context).apply {
++            isSingleLine = true
++            filters = arrayOf(InputFilter.LengthFilter(40))
++            setText(name)
++        }
++        dialog(R.string.black_name).setView(field).setNegativeButton(android.R.string.cancel, null)
++            .setPositiveButton(android.R.string.ok) { _, _ ->
++                val text = field.text.toString().trim()
++                if (text.isBlank() || names().any { it.first != id && it.second.equals(text, true) }) {
++                    toast(R.string.black_bad_name)
++                } else {
++                    prefs.edit().putString(id, text).apply()
++                    manage(id, text)
++                }
++            }.show()
++    }
++
++    private fun manage(id: String, name: String) {
++        val open = core.store.state.tabs.filter { it.contextId == id }
++        val actions = listOf(R.string.black_new_tab, R.string.black_name, R.string.black_delete).map { context.getString(it) }
++        val labels = actions + open.map { it.content.title.ifBlank { it.content.url } }
++        MaterialAlertDialogBuilder(context).setTitle(name).setItems(labels.toTypedArray()) { _, index ->
++            when (index) {
++                1 -> edit(id, name)
++                2 -> delete(id)
++                else -> {
++                    if (index == 0) {
++                        tabs.addTab(url = "about:blank", contextId = id)
++                    } else {
++                        tabs.selectTab(open[index - actions.size].id)
++                    }
++                    host.findNavController().navigate(R.id.browserFragment)
++                }
++            }
++        }.show()
++    }
++
++    private fun delete(id: String) {
++        dialog(R.string.black_delete).setMessage(R.string.black_confirm)
++            .setNegativeButton(android.R.string.cancel, null)
++            .setPositiveButton(android.R.string.ok) { _, _ ->
++                if (core.store.state.tabs.any { it.contextId == id }) {
++                    toast(R.string.black_close)
++                } else {
++                    core.geckoRuntime.storageController.clearDataForSessionContext(id)
++                    prefs.edit().remove(id).apply()
++                    spaces()
++                }
++            }.show()
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index 4a6d0d6..dac2077 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -19,4 +19,28 @@
+     <string name="black_second">باز کردن پروفایل ۲</string>
+     <string name="black_separate">نصب و فضای ذخیره‌سازی جداگانه. برای استقلال داده‌ها حساب‌های همگام‌سازی جدا انتخاب کنید.</string>
+     <string name="black_install">هر دو بسته بلک را با امضای یکسان نصب کنید.</string>
++    <string name="black_spaces">فضاهای سایت</string>
++    <string name="black_spaces_note">کوکی و حافظهٔ سایت جدا است. تاریخچه، نشانک‌ها و رمزها مشترک هستند. تب هر فضا را از همین‌جا باز کنید.</string>
++    <string name="black_create">＋ ساخت فضای جدید</string>
++    <string name="black_name">نام فضا</string>
++    <string name="black_bad_name">یک نام غیرتکراری و غیرخالی وارد کنید.</string>
++    <string name="black_new_tab">تب جدید در این فضا</string>
++    <string name="black_delete">حذف فضا</string>
++    <string name="black_confirm">کوکی‌ها و دادهٔ سایت‌های این فضا پاک شود؟ این کار برگشت‌پذیر نیست.</string>
++    <string name="black_close">ابتدا همهٔ تب‌های این فضا را ببندید.</string>
++    <string name="black_timezone">منطقهٔ زمانی سایت‌ها</string>
++    <string name="black_parallel">تعداد دانلود هم‌زمان پس از راه‌اندازی مجدد</string>
++    <string name="black_speed">سرعت هر دانلود به کیبی‌بایت بر ثانیه</string>
++    <string name="black_unlimited">نامحدود</string>
++    <string name="black_wifi">توقف خارج از وای‌فای نامحدود</string>
++    <string name="black_wifi_note">هنگام ذخیره بررسی می‌شود. درخواست اولیه ممکن است اینترنت همراه مصرف کند. ادامه را دستی بزنید.</string>
++    <string name="black_ranges">دانلود دوبخشی</string>
++    <string name="black_ranges_note">برای فایل‌های عمومی سازگار HTTPS تا ۴ مگابایت انتهای فایل را هم‌زمان می‌گیرد. محدودیت سرعت و وای‌فای باید خاموش باشد.</string>
++    <string name="black_forms">گذرواژه و کد پیامک</string>
++    <string name="black_forms_note">هنگام تایپ، در فیلدهای سازگار از دکمهٔ چشم استفاده کنید. اگر سرویس تکمیل خودکار اندروید پشتیبانی کند، در فیلد استاندارد کد یک‌بارمصرف پیشنهاد می‌دهد. برنامه به پیامک دسترسی ندارد.</string>
++    <string name="black_links">پشتیبان نشانک‌ها و تب‌های باز</string>
++    <string name="black_restore_links">بازیابی لینک‌ها به‌صورت نشانک</string>
++    <string name="black_links_note">فقط نشانک‌های موبایل و تب‌های عادی وب. آدرس‌ها ممکن است اطلاعات حساس داشته باشند. بازیابی یک پوشهٔ جدید می‌سازد و صفحه‌ای باز نمی‌کند. حداقل ۱۰ نویسه وارد کنید.</string>
++    <string name="black_links_ok">تعداد لینک‌ها: %1$d</string>
++    <string name="black_links_fail">رمز، فایل و لینک‌ها را بررسی کنید. حداکثر ۲۰۰۰ لینک وب در هر فایل.</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index 574f083..8f8a0da 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -19,4 +19,28 @@
+     <string name="black_second">Open profile 2</string>
+     <string name="black_separate">Separate installation and storage. Use different Sync accounts for independent data.</string>
+     <string name="black_install">Install both Black packages signed with the same certificate.</string>
++    <string name="black_spaces">Site containers</string>
++    <string name="black_spaces_note">Separate cookies and site storage. History, bookmarks and saved passwords are shared. Start a new tab from here for each container.</string>
++    <string name="black_create">＋ Create container</string>
++    <string name="black_name">Container name</string>
++    <string name="black_bad_name">Choose a unique nonempty name.</string>
++    <string name="black_new_tab">New tab in this container</string>
++    <string name="black_delete">Delete container</string>
++    <string name="black_confirm">Clear cookies and site data for this container? This cannot be undone.</string>
++    <string name="black_close">Close all tabs in this container first.</string>
++    <string name="black_timezone">Time zone for websites</string>
++    <string name="black_parallel">Simultaneous downloads after restart</string>
++    <string name="black_speed">Speed per download in KiB/s</string>
++    <string name="black_unlimited">Unlimited</string>
++    <string name="black_wifi">Pause outside unmetered Wi-Fi</string>
++    <string name="black_wifi_note">Checks while saving. Initial requests can still use mobile data. Resume manually on Wi-Fi.</string>
++    <string name="black_ranges">Two-part download</string>
++    <string name="black_ranges_note">Preload up to 4 MiB from the end of eligible public HTTPS files. Requires unlimited speed and Wi-Fi restriction off.</string>
++    <string name="black_forms">Passwords and SMS codes</string>
++    <string name="black_forms_note">Use the eye in supported password fields while typing. Android Autofill can suggest codes in one-time-code fields if your service supports it. Black has no SMS access.</string>
++    <string name="black_links">Back up bookmarks and open tabs</string>
++    <string name="black_restore_links">Restore links as bookmarks</string>
++    <string name="black_links_note">Only mobile bookmarks and regular web tabs. URLs may contain sensitive information. Restore creates one new folder without opening pages. Use at least 10 characters.</string>
++    <string name="black_links_ok">Links processed: %1$d</string>
++    <string name="black_links_fail">Check your password, file and links. Up to 2000 web links per archive.</string>
+ </resources>
