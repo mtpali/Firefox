@@ -12,7 +12,7 @@ PACKAGE = 'com.firefoxblack.browser.lab.debug'
 
 def inspect(apk, second=False):
     package = 'com.firefoxblack.browser.lab.second.debug' if second else PACKAGE
-    label = 'Firefox Black 3 B' if second else 'Firefox Black 3'
+    label = 'Firefox Black B' if second else 'Firefox Black'
     tools = Path(os.environ['ANDROID_HOME']) / 'build-tools/37.0.0'
     subprocess.run([tools / 'apksigner', 'verify', apk], check=True)
     verify_arm64(apk)
