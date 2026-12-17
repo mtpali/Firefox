@@ -1,0 +1,208 @@
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
+index 5e1bd47..4362973 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
+@@ -101,6 +101,7 @@ internal fun TopSites(
+     interactor: TopSiteInteractor,
+     onTopSitesItemBound: () -> Unit,
+     onAddShortcutClicked: () -> Unit,
++    shortcutAction: (@Composable () -> Unit)? = null,
+ ) {
+     // Deliberately not persisted: every new homepage starts collapsed.
+     var isExpanded by remember { mutableStateOf(false) }
+@@ -123,6 +124,7 @@ internal fun TopSites(
+         onSponsorPrivacyClicked = interactor::onSponsorPrivacyClicked,
+         onTopSitesItemBound = onTopSitesItemBound,
+         onAddShortcutClicked = onAddShortcutClicked,
++        shortcutAction = shortcutAction,
+         onExpandToggleClick = {
+             val expanded = !isExpanded
+             isExpanded = expanded
+@@ -170,6 +172,7 @@ fun TopSites(
+     onExpandToggleClick: () -> Unit = {},
+     isExpandToggleEnabled: Boolean = false,
+     isExpanded: Boolean = false,
++    shortcutAction: (@Composable () -> Unit)? = null,
+ ) {
+     BoxWithConstraints(
+         modifier =
+@@ -220,6 +223,7 @@ fun TopSites(
+                             )
+                         }
+                     }
++                    shortcutAction?.invoke()
+                 }
+                 if (arranging) {
+                     Text(
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/Homepage.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/Homepage.kt
+index aebcd1b..bd52180 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/Homepage.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/Homepage.kt
+@@ -23,6 +23,7 @@ import androidx.compose.material3.Surface
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.ReadOnlyComposable
++import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.produceState
+@@ -100,6 +101,7 @@ import org.mozilla.fenix.home.topsites.AddShortcutEntryPoint
+ import org.mozilla.fenix.home.topsites.AddShortcutSource
+ import org.mozilla.fenix.home.topsites.TopSiteColors
+ import org.mozilla.fenix.home.topsites.TopSiteState
++import org.mozilla.fenix.home.topsites.BlackHome
+ import org.mozilla.fenix.home.topsites.TopSites
+ import org.mozilla.fenix.home.topsites.interactor.TopSiteInteractor
+ import org.mozilla.fenix.home.topsites.store.DialogState
+@@ -166,13 +168,20 @@ internal fun Homepage(
+                 )
+             }
+ 
+-            HomepageHeader(
+-                browsingMode = state.browsingMode,
+-                showStoriesButton = state.headerState.showStoriesButton,
+-                showButtons = state.headerState.showButtons,
+-                browsingModeChanged = browsingModeChanged,
+-                onStoriesTapped = { interactor.onDiscoverMoreClicked() },
+-            )
++            // Share the shortcut actions row when no other header controls are needed.
++            val inlinePrivate = state is HomepageState.Normal && state.firstFrameDrawn &&
++                state.topSiteState != null && !state.showTopSitesHeader &&
++                state.headerState.showButtons && !state.headerState.showStoriesButton &&
++                !state.middleSearchState.isShown && BlackHome.layout.collectAsState().value?.list == true
++            if (!inlinePrivate) {
++                HomepageHeader(
++                    browsingMode = state.browsingMode,
++                    showStoriesButton = state.headerState.showStoriesButton,
++                    showButtons = state.headerState.showButtons,
++                    browsingModeChanged = browsingModeChanged,
++                    onStoriesTapped = { interactor.onDiscoverMoreClicked() },
++                )
++            }
+ 
+             if (state.firstFrameDrawn) {
+                 with(state) {
+@@ -226,7 +235,7 @@ internal fun Homepage(
+                                         onClick = interactor::onNavigateSearch,
+                                     )
+ 
+-                                    Spacer(Modifier.height(FirefoxTheme.layout.space.static500))
++                                    Spacer(Modifier.height(8.dp))
+                                 }
+                             }
+ 
+@@ -234,6 +243,15 @@ internal fun Homepage(
+                                 TopSitesSection(
+                                     state = topSiteState,
+                                     showHeader = showTopSitesHeader,
++                                    shortcutAction = if (inlinePrivate) {
++                                        {
++                                            PrivateBrowsingButton(
++                                                color = WallpaperTheme.onWallpaper,
++                                                browsingMode = state.browsingMode,
++                                                browsingModeChanged = browsingModeChanged,
++                                            )
++                                        }
++                                    } else null,
+                                     interactor = interactor,
+                                     onTopSitesItemBound = onTopSitesItemBound,
+                                     onAddShortcutClicked = {
+@@ -411,6 +429,7 @@ internal fun TopSitesSection(
+     showHeader: Boolean = true,
+     interactor: TopSiteInteractor,
+     onTopSitesItemBound: () -> Unit,
++    shortcutAction: (@Composable () -> Unit)? = null,
+     onAddShortcutClicked: () -> Unit,
+ ) {
+     if (showHeader) {
+@@ -426,7 +445,7 @@ internal fun TopSitesSection(
+                 },
+         )
+ 
+-        Spacer(Modifier.height(16.dp))
++        Spacer(Modifier.height(4.dp))
+     }
+ 
+     TopSites(
+@@ -434,6 +453,7 @@ internal fun TopSitesSection(
+         interactor = interactor,
+         onTopSitesItemBound = onTopSitesItemBound,
+         onAddShortcutClicked = onAddShortcutClicked,
++        shortcutAction = shortcutAction,
+     )
+ }
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/HomepageHeader.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/HomepageHeader.kt
+index 13bc474..580214c 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/HomepageHeader.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/HomepageHeader.kt
+@@ -31,7 +31,6 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
+ import androidx.compose.ui.tooling.preview.Preview
+ import androidx.compose.ui.tooling.preview.PreviewParameter
+ import mozilla.components.compose.base.button.IconButton
+-import mozilla.components.compose.base.modifier.thenConditional
+ import mozilla.components.compose.base.theme.PreviewThemeProvider
+ import mozilla.components.compose.base.theme.Theme
+ import mozilla.components.ui.icons.R as iconsR
+@@ -65,34 +64,29 @@ fun HomepageHeader(
+             WallpaperTheme.onWallpaper
+         }
+ 
++    if (!showButtons) return
++
+     Column(
+-        modifier =
+-            Modifier.fillMaxWidth()
+-                .wrapContentHeight()
+-                .padding(top = FirefoxTheme.layout.space.static100)
+-                .thenConditional(Modifier.padding(bottom = FirefoxTheme.layout.space.static500)) {
+-                    !browsingMode.isPrivate
+-                }
+-                .padding(horizontal = FirefoxTheme.layout.space.static100),
++        modifier = Modifier.fillMaxWidth()
++            .wrapContentHeight()
++            .padding(horizontal = FirefoxTheme.layout.space.static100),
+         horizontalAlignment = Alignment.CenterHorizontally,
+     ) {
+-        if (showButtons) {
+-            Row(
+-                modifier = Modifier.fillMaxWidth().wrapContentHeight(),
+-                verticalAlignment = Alignment.Top,
+-            ) {
+-                if (showStoriesButton) {
+-                    StoriesButton(color = WallpaperTheme.onWallpaper, onClick = onStoriesTapped)
+-                }
++        Row(
++            modifier = Modifier.fillMaxWidth().wrapContentHeight(),
++            verticalAlignment = Alignment.Top,
++        ) {
++            if (showStoriesButton) {
++                StoriesButton(color = WallpaperTheme.onWallpaper, onClick = onStoriesTapped)
++            }
+ 
+-                Spacer(modifier = Modifier.weight(1f))
++            Spacer(modifier = Modifier.weight(1f))
+ 
+-                PrivateBrowsingButton(
+-                    color = privateBrowsingButtonColor,
+-                    browsingMode = browsingMode,
+-                    browsingModeChanged = browsingModeChanged,
+-                )
+-            }
++            PrivateBrowsingButton(
++                color = privateBrowsingButtonColor,
++                browsingMode = browsingMode,
++                browsingModeChanged = browsingModeChanged,
++            )
+         }
+     }
+ }
+@@ -112,7 +106,7 @@ private fun StoriesButton(
+ }
+ 
+ @Composable
+-private fun PrivateBrowsingButton(
++internal fun PrivateBrowsingButton(
+     color: Color,
+     browsingMode: BrowsingMode,
+     browsingModeChanged: (BrowsingMode) -> Unit,

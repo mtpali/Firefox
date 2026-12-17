@@ -63,7 +63,7 @@ def apply_black(tree):
         subprocess.run(['git', 'apply', patch], cwd=tree, check=True)
 
 
-def build(tree, black=False, second=False):
+def build(tree, black=False, second=False, release=False):
     env = dict(os.environ, MOZCONFIG=str(ROOT / 'mozconfig'))
     def mach(*args):
         subprocess.run(['./mach', *args], cwd=tree, env=env, check=True)
@@ -84,6 +84,18 @@ def build(tree, black=False, second=False):
     env['MOZ_ARTIFACT_FILE'] = str(engine)
     mach('configure')
     mach('artifact', 'install', str(engine))
+    if release:
+        for stage in ('export', 'faster', 'stage-package'):
+            mach('build', '-j2', stage)
+        mach('gradle', 'fenix:assembleRelease', '-PdisableDebugSigning', '--max-workers=1',
+             '-Pkotlin.compiler.execution.strategy=in-process')
+        out = tree / 'obj-android/gradle/build/mobile/android/fenix/app/outputs/apk/release'
+        apks = list(out.rglob('*.apk'))
+        if len(apks) != 1:
+            raise RuntimeError(f'Expected one unsigned ARM64 release, found {apks}')
+        verify_arm64(apks[0])
+        print('Unsigned release', apks[0])
+        return
     mach('build', '-j2')
     # Fenix 162 uses this property to limit the ABI split to arm64-v8a.
     flags = ['-PblackSecondProfile'] if second else ([] if black else ['-PbenchmarkTest'])
@@ -96,7 +108,7 @@ def build(tree, black=False, second=False):
     for apk in apks:
         if black:
             from verify_black import inspect
-            inspect(apk, second)
+            inspect(apk, second, version=7)
         verify_arm64(apk)
         subprocess.run([tools / 'apksigner', 'verify', apk], check=True)
         info = subprocess.check_output([tools / 'aapt2', 'dump', 'badging', apk], text=True)
@@ -110,8 +122,11 @@ if __name__ == '__main__':
     args.add_argument('--prepare-only', action='store_true')
     args.add_argument('--black', action='store_true')
     args.add_argument('--second', action='store_true', help='Build optional second Black package')
+    args.add_argument('--release', action='store_true', help='Build the unsigned optimized Black APK')
     options = args.parse_args()
+    if options.release and options.second:
+        args.error('--release uses the stable primary identity only')
     dest = Path.cwd() / 'mozilla'
     prepare(Path.cwd() / f'firefox-{VERSION}.tar.xz', dest)
     if not options.prepare_only:
-        build(dest, options.black or options.second, options.second)
+        build(dest, options.black or options.second or options.release, options.second, options.release)

@@ -1,0 +1,105 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index 89f25c0..b73c9d7 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -50,11 +50,11 @@ android {
+             arg("room.schemaLocation", "$projectDir/schemas".toString())
+         }
+ 
+-        applicationId "com.firefoxblack.browser.v6"
++        applicationId "com.firefoxblack.browser.stable"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+-        versionCode 6
+-        versionName "162.0.1-black.6"
++        versionCode 7
++        versionName "162.0.1-black.7"
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         testInstrumentationRunnerArguments clearPackageData: 'true'
+@@ -70,7 +70,7 @@ android {
+         // This should be the base URL used to call the AMO API.
+         buildConfigField "String", "AMO_SERVER_URL", "\"https://services.addons.mozilla.org\""
+ 
+-        def deepLinkSchemeValue = secondBlackProfile ? "firefoxblack-six-second" : "firefoxblack-six"
++        def deepLinkSchemeValue = secondBlackProfile ? "firefoxblack-stable-debug-second" : "firefoxblack-stable-debug"
+         buildConfigField "String", "DEEP_LINK_SCHEME", "\"$deepLinkSchemeValue\""
+ 
+         manifestPlaceholders = [
+@@ -146,21 +146,15 @@ android {
+             ])
+         }
+         release releaseTemplate >> {
+-            buildConfigField "boolean", "USE_RELEASE_VERSIONING", "true"
++            // Independent installation, version sequence and signing. A local release
++            // must be signed outside Gradle with the owner's private keystore.
++            buildConfigField "boolean", "USE_RELEASE_VERSIONING", "false"
+             applicationIdSuffix ""
+-            def deepLinkSchemeValue = "firefoxblack"
+-            buildConfigField "String", "DEEP_LINK_SCHEME", "\"$deepLinkSchemeValue\""
+-            manifestPlaceholders.putAll([
+-                    // This release type is meant to replace Firefox (Release channel) and therefore needs to inherit
+-                    // its sharedUserId for all eternity. See:
+-                    // https://searchfox.org/mozilla-esr68/search?q=moz_android_shared_id&case=false&regexp=false&path=
+-                    // Shipping an app update without sharedUserId can have
+-                    // fatal consequences. For example see:
+-                    //  - https://issuetracker.google.com/issues/36924841
+-                    //  - https://issuetracker.google.com/issues/36905922
+-                    "sharedUserId": "org.mozilla.firefox.sharedID",
+-                    "deepLinkScheme": deepLinkSchemeValue,
+-            ])
++            signingConfig = null
++            debuggable = false
++            def deepLinkSchemeValue = "firefoxblack-stable"
++            buildConfigField "String", "DEEP_LINK_SCHEME", "\"${deepLinkSchemeValue}\""
++            manifestPlaceholders["deepLinkScheme"] = deepLinkSchemeValue
+         }
+         benchmark releaseTemplate >> {
+             initWith buildTypes.nightly
+@@ -298,7 +292,7 @@ androidComponents {
+         // their buildConfigField. The legacy variant API exposed buildConfigFields on the build type
+         // object so we could read the flag directly; onVariants only gives us the build type name, so
+         // we gate on the names instead.
+-        if (buildType in ['nightly', 'beta', 'release', 'benchmark']) {
++        if (buildType in ['nightly', 'beta', 'benchmark']) {
+             // The Google Play Store does not allow multiple APKs for the same app that all have the
+             // same version code. Therefore we need to have different version codes for our ARM and x86
+             // builds.
+diff --git a/mobile/android/fenix/app/src/main/AndroidManifest.xml b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+index 73ff7dc..995a498 100644
+--- a/mobile/android/fenix/app/src/main/AndroidManifest.xml
++++ b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+@@ -7,8 +7,8 @@
+     xmlns:tools="http://schemas.android.com/tools">
+ 
+     <queries>
+-        <package android:name="com.firefoxblack.browser.v6.debug" />
+-        <package android:name="com.firefoxblack.browser.v6.second.debug" />
++        <package android:name="com.firefoxblack.browser.stable.debug" />
++        <package android:name="com.firefoxblack.browser.stable.second.debug" />
+     </queries>
+ 
+     <uses-permission android:name="android.permission.INTERNET" />
+diff --git a/mobile/android/fenix/app/src/release/AndroidManifest.xml b/mobile/android/fenix/app/src/release/AndroidManifest.xml
+index 2c5ce50..d2974b5 100644
+--- a/mobile/android/fenix/app/src/release/AndroidManifest.xml
++++ b/mobile/android/fenix/app/src/release/AndroidManifest.xml
+@@ -3,16 +3,5 @@
+    - License, v. 2.0. If a copy of the MPL was not distributed with this
+    - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+ 
+-<!--
+-  sharedUserId: This release type is meant to replace Firefox (Release channel) and therefore needs to inherit
+-                its sharedUserId for all eternity. Shipping an app update without sharedUserId can have
+-                fatal consequences. For example see:
+-                - https://issuetracker.google.com/issues/36924841
+-                - https://issuetracker.google.com/issues/36905922
+--->
+-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:tools="http://schemas.android.com/tools"
+-    android:sharedUserId="${sharedUserId}"
+-    android:sharedUserMaxSdkVersion="32"
+-    tools:targetApi="33">
+-</manifest>
++<!-- Standalone app. Do not join the official browser shared UID. -->
++<manifest />

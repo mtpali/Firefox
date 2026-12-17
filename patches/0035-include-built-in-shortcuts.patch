@@ -1,0 +1,94 @@
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/PinnedOrder.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/PinnedOrder.kt
+index a19ab0c..dfa35a4 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/PinnedOrder.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/PinnedOrder.kt
+@@ -2,15 +2,18 @@ package org.mozilla.fenix.home.topsites
+ 
+ import mozilla.components.feature.top.sites.TopSite
+ 
+-/** Use only Room IDs from the active profile. Keep provider and history slots untouched. */
++/** Order local pins and built-in defaults. History and sponsored slots stay fixed. */
+ internal object PinnedOrder {
+     fun id(site: TopSite): Long? = when (site) {
+         is TopSite.Pinned, is TopSite.DefaultPinned -> site.id
++        // The shipped defaults have no Room row. Reserve a disjoint range for
++        // this finite URL catalogue. Do not persist history URLs or create pins.
++        is TopSite.Default -> Long.MIN_VALUE + (site.url.hashCode().toLong() and 0xffffffffL)
+         else -> null
+     }
+ 
+     fun decode(encoded: String?): List<Long> = encoded.orEmpty().split(',')
+-        .mapNotNull { it.toLongOrNull()?.takeIf { id -> id > 0 } }.distinct()
++        .mapNotNull { it.toLongOrNull()?.takeIf { id -> id > 0 || id <= Long.MIN_VALUE + 0xffffffffL } }.distinct()
+ 
+     fun arrange(sites: List<TopSite>, ids: List<Long>): List<TopSite> {
+         if (ids.isEmpty() || sites.size < 2) return sites
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index b6cb22f..e44713d 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -79,12 +79,12 @@
+     <string name="black_options_note">منطقهٔ زمانی، نمای فهرستی و سه تنظیم دانلود ذخیره می‌شوند. رمز حداقل ۱۰ نویسه باشد. کوکی‌ها و حساب‌ها ذخیره نمی‌شوند.</string>
+     <string name="black_options_confirm">تنظیمات این پروفایل جایگزین شوند؟ سپس مرورگر را دوباره اجرا کنید.\n\nمنطقهٔ زمانی — %1$s\nنمایش فهرستی — %2$s\nدانلود هم‌زمان — %3$d\nبخش‌های هر فایل — %4$d\nفقط وای‌فای — %5$s</string>
+     <string name="black_keep">ادامهٔ نگهداری فایل</string>
+-    <string name="black_list_note">نمای فشرده با آیکون کوچک و دامنهٔ سایت. برای جابه‌جایی میانبرهای سنجاق‌شده، ترتیب را بزنید.</string>
++    <string name="black_list_note">نمای فشرده با آیکون کوچک و دامنهٔ سایت. برای جابه‌جایی میانبرهای سنجاق‌شده و پیش‌فرض، ترتیب را بزنید.</string>
+     <string name="black_order">ترتیب</string>
+     <string name="black_done">انجام شد</string>
+     <string name="black_move_up">انتقال به بالا</string>
+     <string name="black_move_down">انتقال به پایین</string>
+     <string name="black_reset_order">ترتیب اولیه</string>
+-    <string name="black_order_pick">میانبر سنجاق‌شده را انتخاب کنید و سپس جای جدیدش را بزنید.</string>
++    <string name="black_order_pick">میانبر را انتخاب کنید و سپس جای جدیدش را بزنید.</string>
+     <string name="black_order_drop">جای جدید را بزنید یا از پیکان‌ها استفاده کنید.</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index 057f2da..03226f3 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -79,12 +79,12 @@
+     <string name="black_options_note">Save time zone, list view and three download options. Use 10 or more characters. Cookies and accounts are excluded.</string>
+     <string name="black_options_confirm">Replace these preferences for this profile? Restart the browser afterwards.\n\nTime zone — %1$s\nList view — %2$s\nSimultaneous downloads — %3$d\nParts per file — %4$d\nWi-Fi only — %5$s</string>
+     <string name="black_keep">Keep download</string>
+-    <string name="black_list_note">Compact rows show a small site icon and the domain. Use Reorder to move pinned shortcuts.</string>
++    <string name="black_list_note">Compact rows show a small site icon and the domain. Use Reorder to move pinned and default shortcuts.</string>
+     <string name="black_order">Reorder</string>
+     <string name="black_done">Done</string>
+     <string name="black_move_up">Move up</string>
+     <string name="black_move_down">Move down</string>
+     <string name="black_reset_order">Reset order</string>
+-    <string name="black_order_pick">Select a pinned shortcut, then tap its new position.</string>
++    <string name="black_order_pick">Select a shortcut, then tap its new position.</string>
+     <string name="black_order_drop">Tap a destination or use the arrows.</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/topsites/PinnedOrderTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/topsites/PinnedOrderTest.kt
+index 1137985..ad7f16c 100644
+--- a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/topsites/PinnedOrderTest.kt
++++ b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/topsites/PinnedOrderTest.kt
+@@ -10,6 +10,26 @@ class PinnedOrderTest {
+     private val c = a.copy(id = 3L, url = "https://c.org/")
+     private val ids = listOf(1L, 2L, 3L)
+ 
++    @Test fun builtInDefaultsCanMoveBeforeAPinWithoutEditing() {
++        val wiki = TopSite.Default(null, "Wikipedia", "https://www.wikipedia.org/", null)
++        val key = requireNotNull(PinnedOrder.id(wiki))
++        val order = PinnedOrder.move(listOf(1L, key), key, 1L)
++        val saved = PinnedOrder.decode(order.joinToString(","))
++        assertEquals(listOf(wiki, a), PinnedOrder.arrange(listOf(a, wiki), saved))
++        assertEquals(key, PinnedOrder.id(wiki.copy(id = 1L, title = "Wikipedia (EN)")))
++        assertEquals(listOf(a, wiki), PinnedOrder.arrange(listOf(a, wiki), emptyList()))
++    }
++
++    @Test fun twoDefaultsKeepDistinctKeysAndIgnoreHistory() {
++        val first = TopSite.Default(null, "a", a.url, null)
++        val last = TopSite.Default(null, "b", b.url, null)
++        val middle = TopSite.Frecent(2L, "h", "https://example.org/", null)
++        val sites = listOf(first, middle, last)
++        val keys = sites.mapNotNull(PinnedOrder::id)
++        assertEquals(2, keys.distinct().size)
++        assertEquals(sites.reversed(), PinnedOrder.arrange(sites, keys.reversed()))
++    }
++
+     @Test fun moveInBothDirections() {
+         assertEquals(listOf(2L, 3L, 1L), PinnedOrder.move(ids, 1, 3))
+         assertEquals(listOf(3L, 1L, 2L), PinnedOrder.move(ids, 3, 1))

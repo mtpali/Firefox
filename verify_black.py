@@ -1,4 +1,4 @@
-"""Inspect the packaged debug build using Android SDK tools without installing it."""
+"""Inspect the packaged Android build using Android SDK tools without installing it."""
 import os
 import re
 from pathlib import Path
@@ -10,12 +10,16 @@ from baseline import verify_arm64
 PACKAGE = 'com.firefoxblack.browser.v6.debug'
 
 
-def inspect(apk, second=False, legacy=False, version=6):
+def inspect(apk, second=False, legacy=False, version=6, release=False):
     package = 'com.firefoxblack.browser.v6.second.debug' if second else PACKAGE
     if legacy:
         version = 4
     package = package.replace(".v6.", f".v{version}.")
-    label = 'Firefox Black B' if second else ('firefox' if version == 6 else 'Firefox Black')
+    if version == 7:
+        package = "com.firefoxblack.browser.stable"
+        if not release:
+            package += ".second.debug" if second else ".debug"
+    label = 'Firefox Black B' if second else ('firefox' if version >= 6 else 'Firefox Black')
     tools = Path(os.environ['ANDROID_HOME']) / 'build-tools/37.0.0'
     subprocess.run([tools / 'apksigner', 'verify', apk], check=True)
     verify_arm64(apk)
@@ -38,7 +42,7 @@ def inspect(apk, second=False, legacy=False, version=6):
         raise ValueError('Expected English fallback and Persian resources only')
     subprocess.run([tools / 'zipalign', '-c', '-P', '16', '4', apk], check=True)
     manifest = dump('xmltree', '--file', 'AndroidManifest.xml')
-    word = {4: "four", 5: "five", 6: "six"}[version]
+    word = {4: "four", 5: "five", 6: "six", 7: "stable" if release else "stable-debug"}[version]
     scheme = "firefoxblack-" + word + ("-second" if second else "")
     if f'"{scheme}"' not in manifest or 'android:sharedUserId(' in manifest:
         raise ValueError('Unexpected profile isolation metadata')
