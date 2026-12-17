@@ -1,0 +1,1138 @@
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/BrowserDirection.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/BrowserDirection.kt
+index 0c613cd..db15cba 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/BrowserDirection.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/BrowserDirection.kt
+@@ -23,7 +23,6 @@ enum class BrowserDirection(@param:IdRes val fragmentId: Int) {
+     FromTrackingProtectionExceptions(R.id.trackingProtectionExceptionsFragment),
+     FromAbout(R.id.aboutFragment),
+     FromTrackingProtection(R.id.trackingProtectionFragment),
+-    FromHttpsOnlyMode(R.id.httpsOnlyFragment),
+     FromDnsOverHttps(R.id.dohSettingsFragment),
+     FromSavedLoginsFragment(R.id.savedLoginsFragment),
+     FromAddNewDeviceFragment(R.id.addNewDeviceFragment),
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Components.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Components.kt
+index 514c67a..373f833 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Components.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Components.kt
+@@ -21,7 +21,6 @@ import mozilla.components.feature.addons.amo.AMOAddonsProvider
+ import mozilla.components.feature.addons.migration.DefaultSupportedAddonsChecker
+ import mozilla.components.feature.addons.update.DefaultAddonUpdater
+ import mozilla.components.feature.autofill.AutofillConfiguration
+-import mozilla.components.feature.summarize.PageSummaryFeature
+ import mozilla.components.feature.summarize.settings.SummarizationSettings
+ import mozilla.components.feature.tabdata.coordinator.DefaultTabDataCoordinator
+ import mozilla.components.feature.tabdata.coordinator.TabDataCoordinator
+@@ -478,7 +477,7 @@ class Components(
+                     includeAutofillPreferences = settings.isAutofillSupported
+                 ),
+             additionalProviders =
+-                settingsSearchProviders(summarizationFeatureConfiguration = core.summarizeFeatureSettings),
++                settingsSearchProviders(),
+             excludedPreferenceKeys = ::createSettingsIndexerExclusions,
+         )
+     }
+@@ -559,9 +558,6 @@ class Components(
+ 
+     val aiFeatureRegistry by lazy {
+         AIFeatureRegistry.default(scope = applicationScope, context = context).also {
+-            if (settings.shakeToSummarizeFeatureFlagEnabled) {
+-                it.register(PageSummaryFeature(summarizationSettings))
+-            }
+             if (listenToPage.settings.available) {
+                 it.register(ListenToPageAIControlFeature(listenToPage.settings))
+             }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt
+index a26116c..155d6c6 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt
+@@ -5,10 +5,8 @@
+ package org.mozilla.fenix.components
+ 
+ import org.mozilla.fenix.settings.ToolbarShortcutSettingsSearchProvider
+-import org.mozilla.fenix.settings.pagesummaries.PageSummariesSettingsSearchProvider
+ import org.mozilla.fenix.settings.search.GoogleLensSettingsSearchProvider
+ import org.mozilla.fenix.settings.settingssearch.SettingsSearchProvider
+-import org.mozilla.fenix.summarization.onboarding.SummarizationFeatureDiscoveryConfiguration
+ 
+ /**
+  * Builds the list of [SettingsSearchProvider]s covering settings the XML-parsing path in
+@@ -20,13 +18,9 @@ import org.mozilla.fenix.summarization.onboarding.SummarizationFeatureDiscoveryC
+  * exercised by `SettingsSearchProviderRegistrationTest` so that a screen losing its provider fails a test rather than
+  * silently disappearing from settings search.
+  *
+- * @param summarizationFeatureConfiguration Gates whether the Page Summaries screen is indexed.
+  */
+-internal fun settingsSearchProviders(
+-    summarizationFeatureConfiguration: SummarizationFeatureDiscoveryConfiguration
+-): List<SettingsSearchProvider> =
++internal fun settingsSearchProviders(): List<SettingsSearchProvider> =
+     listOf(
+-        PageSummariesSettingsSearchProvider(summarizationFeatureConfiguration),
+         ToolbarShortcutSettingsSearchProvider,
+         GoogleLensSettingsSearchProvider,
+     )
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/experiments/NimbusSetup.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/experiments/NimbusSetup.kt
+index 88d5893..ddc08a2 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/experiments/NimbusSetup.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/experiments/NimbusSetup.kt
+@@ -99,6 +99,7 @@ fun createNimbus(
+         }
+         .build(appInfo, serverSettings)
+         .also { nimbusApi ->
++            nimbusApi.rolloutParticipation = false
+             nimbusApi.recordIsReady(FxNimbus.features.nimbusIsReady.value().eventCount)
+         }
+ }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/ext/Activity.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/ext/Activity.kt
+index 233e51b..63a194a 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/ext/Activity.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/ext/Activity.kt
+@@ -46,7 +46,6 @@ import org.mozilla.fenix.home.HomeFragmentDirections
+ import org.mozilla.fenix.library.history.HistoryFragmentDirections
+ import org.mozilla.fenix.library.historymetadata.HistoryMetadataGroupFragmentDirections
+ import org.mozilla.fenix.library.recentlyclosed.RecentlyClosedFragmentDirections
+-import org.mozilla.fenix.settings.HttpsOnlyFragmentDirections
+ import org.mozilla.fenix.settings.SettingsFragmentDirections
+ import org.mozilla.fenix.settings.SupportUtils
+ import org.mozilla.fenix.settings.TrackingProtectionFragmentDirections
+@@ -288,7 +287,6 @@ private fun getHomeNavDirections(from: BrowserDirection): NavDirections =
+         BrowserDirection.FromTrackingProtectionExceptions ->
+             TrackingProtectionExceptionsFragmentDirections.actionGlobalBrowser()
+ 
+-        BrowserDirection.FromHttpsOnlyMode -> HttpsOnlyFragmentDirections.actionGlobalBrowser()
+ 
+         BrowserDirection.FromDnsOverHttps -> DohSettingsFragmentDirections.actionGlobalBrowser()
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/CustomizationFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/CustomizationFragment.kt
+index b1eec0c..6e3c79e 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/CustomizationFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/CustomizationFragment.kt
+@@ -421,17 +421,6 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
+             isChecked = context.components.settings.isSwipeToolbarToShowTabsEnabled
+             onPreferenceChangeListener = SharedPreferenceUpdater()
+         }
+-        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_shake_gesture_enabled).apply {
+-            isVisible = context.components.settings.shakeToSummarizeFeatureFlagEnabled && isSummarizationEnabled
+-            isChecked = isSummarizationGestureEnabled
+-            onPreferenceChangeListener = { _, newValue ->
+-                val updatedValue = (newValue as? Boolean) ?: false
+-                viewLifecycleOwner.lifecycleScope.launch {
+-                    SummarizationSettings.dataStore(requireContext()).setGestureEnabledUserStatus(updatedValue)
+-                }
+-                true
+-            }
+-        }
+     }
+ 
+     private fun setupMenuCategory() {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
+index 7a62913..cc64955 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
+@@ -80,15 +80,6 @@ class HomeSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
+             onPreferenceChangeListener = createMetricPreferenceChangeListener("contile")
+         }
+ 
+-        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_privacy_report).apply {
+-            if (fenixSettings.longfoxEnabled) title = resources.getString(R.string.help_catch_trackers)
+-            isChecked = fenixSettings.showPrivacyReportFeature
+-            onPreferenceChangeListener =
+-                createMetricPreferenceChangeListener(
+-                    metricKey = getString(R.string.pref_key_privacy_report_metric),
+-                    recordEventsToggle = true,
+-                )
+-        }
+ 
+         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_recent_tabs).apply {
+             isChecked = fenixSettings.showRecentTabsFeature
+@@ -137,7 +128,6 @@ class HomeSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
+             onPreferenceChangeListener = createMetricPreferenceChangeListener("recently_visited")
+         }
+ 
+-
+         setupOpeningScreenPreferences()
+         setupWeatherPreference()
+         setupWrexhamWidgetPreference()
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HttpsOnlyFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HttpsOnlyFragment.kt
+deleted file mode 100644
+index e13b7a6..0000000
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HttpsOnlyFragment.kt
++++ /dev/null
+@@ -1,115 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-package org.mozilla.fenix.settings
+-
+-import android.os.Bundle
+-import android.text.SpannableStringBuilder
+-import android.text.method.LinkMovementMethod
+-import android.text.style.ClickableSpan
+-import android.text.style.URLSpan
+-import android.view.LayoutInflater
+-import android.view.View
+-import android.view.ViewGroup
+-import androidx.core.text.HtmlCompat
+-import androidx.core.text.getSpans
+-import androidx.core.view.children
+-import androidx.fragment.app.Fragment
+-import androidx.navigation.fragment.findNavController
+-import org.mozilla.fenix.R
+-import org.mozilla.fenix.databinding.SettingsHttpsOnlyBinding
+-import org.mozilla.fenix.e2e.SystemInsetsPaddedFragment
+-import org.mozilla.fenix.ext.components
+-import org.mozilla.fenix.ext.openToBrowser
+-import org.mozilla.fenix.ext.requireComponents
+-
+-/** Lets the user customize HTTPS-only mode. */
+-class HttpsOnlyFragment : Fragment(), SystemInsetsPaddedFragment {
+-    override fun onCreateView(
+-        inflater: LayoutInflater,
+-        container: ViewGroup?,
+-        savedInstanceState: Bundle?,
+-    ): View {
+-        val binding = SettingsHttpsOnlyBinding.inflate(inflater)
+-
+-        val summary = requireContext().getString(R.string.preferences_https_only_summary)
+-        val learnMore = requireContext().getString(R.string.preferences_http_only_learn_more)
+-
+-        binding.httpsOnlySummary.run {
+-            text =
+-                combineTextWithLink(summary, learnMore).apply {
+-                    setActionToUrlClick(this)
+-                }
+-            movementMethod = LinkMovementMethod.getInstance()
+-        }
+-
+-        binding.httpsOnlySwitch.run {
+-            isChecked = context.components.settings.shouldUseHttpsOnly
+-            setHttpsModes(binding, isChecked)
+-
+-            setOnCheckedChangeListener { _, isHttpsOnlyEnabled ->
+-                context.components.settings.shouldUseHttpsOnly = isHttpsOnlyEnabled
+-                setHttpsModes(binding, isHttpsOnlyEnabled)
+-                updateEngineHttpsOnlyMode()
+-            }
+-        }
+-
+-        // Since the http-only modes are in a RadioGroup we only need one listener to know of all their changes.
+-        binding.httpsOnlyAllTabs.setOnCheckedChangeListener { _, _ ->
+-            updateEngineHttpsOnlyMode()
+-        }
+-
+-        return binding.root
+-    }
+-
+-    private fun setHttpsModes(binding: SettingsHttpsOnlyBinding, isHttpsOnlyEnabled: Boolean) {
+-        if (!isHttpsOnlyEnabled) {
+-            binding.httpsOnlyModes.apply {
+-                clearCheck()
+-                children.forEach { it.isEnabled = false }
+-            }
+-        } else {
+-            binding.httpsOnlyModes.children.forEach { it.isEnabled = true }
+-        }
+-    }
+-
+-    private fun updateEngineHttpsOnlyMode() {
+-        requireContext().components.core.engine.settings.httpsOnlyMode = requireComponents.settings.getHttpsOnlyMode()
+-    }
+-
+-    private fun combineTextWithLink(
+-        text: String,
+-        linkTitle: String,
+-    ): SpannableStringBuilder {
+-        val rawTextWithLink =
+-            HtmlCompat.fromHtml(
+-                "$text <a href=\"\">$linkTitle</a>",
+-                HtmlCompat.FROM_HTML_MODE_COMPACT,
+-            )
+-
+-        return SpannableStringBuilder(rawTextWithLink)
+-    }
+-
+-    private fun setActionToUrlClick(spannableStringBuilder: SpannableStringBuilder) {
+-        val link = spannableStringBuilder.getSpans<URLSpan>()[0]
+-        val linkStart = spannableStringBuilder.getSpanStart(link)
+-        val linkEnd = spannableStringBuilder.getSpanEnd(link)
+-        val linkFlags = spannableStringBuilder.getSpanFlags(link)
+-        val linkClickListener: ClickableSpan =
+-            object : ClickableSpan() {
+-                override fun onClick(view: View) {
+-                    view.setOnClickListener {
+-                        findNavController().openToBrowser()
+-                        requireComponents.useCases.fenixBrowserUseCases.loadUrlOrSearch(
+-                            searchTermOrURL =
+-                                SupportUtils.getGenericSumoURLForTopic(SupportUtils.SumoTopic.HTTPS_ONLY_MODE),
+-                            newTab = true,
+-                        )
+-                    }
+-                }
+-            }
+-        spannableStringBuilder.setSpan(linkClickListener, linkStart, linkEnd, linkFlags)
+-        spannableStringBuilder.removeSpan(link)
+-    }
+-}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/RemoteImprovementsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/RemoteImprovementsFragment.kt
+deleted file mode 100644
+index 285955f..0000000
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/RemoteImprovementsFragment.kt
++++ /dev/null
+@@ -1,51 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-package org.mozilla.fenix.settings
+-
+-import android.os.Bundle
+-import androidx.preference.Preference
+-import androidx.preference.PreferenceFragmentCompat
+-import androidx.preference.SwitchPreferenceCompat
+-import org.mozilla.fenix.R
+-import org.mozilla.fenix.e2e.SystemInsetsPaddedFragment
+-import org.mozilla.fenix.ext.components
+-import org.mozilla.fenix.ext.showToolbar
+-
+-/** Lets the user customize remote improvements (rollouts) settings. */
+-class RemoteImprovementsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment {
+-
+-    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+-        setPreferencesFromResource(R.xml.remote_improvements_preferences, rootKey)
+-
+-        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_rollouts).apply {
+-            isChecked = context.components.settings.isRolloutsEnabled
+-            onPreferenceChangeListener = Preference.OnPreferenceChangeListener { _, newValue ->
+-                val enabled = newValue as? Boolean ?: false
+-                context.components.settings.isRolloutsEnabled = enabled
+-                context.components.nimbus.sdk.rolloutParticipation = enabled
+-                true
+-            }
+-        }
+-
+-        requirePreference<Preference>(R.string.pref_key_rollouts_learn_more).apply {
+-            onPreferenceClickListener = Preference.OnPreferenceClickListener {
+-                SupportUtils.launchSandboxCustomTab(
+-                    context = requireContext(),
+-                    url =
+-                        SupportUtils.getSumoURLForTopic(
+-                            context = requireContext(),
+-                            topic = SupportUtils.SumoTopic.REMOTE_IMPROVEMENTS,
+-                        ),
+-                )
+-                true
+-            }
+-        }
+-    }
+-
+-    override fun onResume() {
+-        super.onResume()
+-        showToolbar(getString(R.string.preferences_remote_improvements))
+-    }
+-}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SecretSettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SecretSettingsFragment.kt
+index bc90b75..5345f34 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SecretSettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SecretSettingsFragment.kt
+@@ -355,11 +355,6 @@ class SecretSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFra
+             onPreferenceChangeListener = SharedPreferenceUpdater()
+         }
+ 
+-        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_enable_shake_to_summarize).apply {
+-            isVisible = Config.channel.isNightlyOrDebug
+-            isChecked = settings.shakeToSummarizeFeatureFlagEnabled
+-            onPreferenceChangeListener = SharedPreferenceUpdater()
+-        }
+ 
+         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_enable_listen_to_page).apply {
+             isVisible = Config.channel.isNightlyOrDebug || Config.channel.isBeta
+@@ -610,10 +605,6 @@ class SecretSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFra
+             onPreferenceChangeListener = SharedPreferenceUpdater()
+         }
+ 
+-        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_enable_longfox).apply {
+-            isChecked = settings.longfoxEnabled
+-            onPreferenceChangeListener = SharedPreferenceUpdater()
+-        }
+ 
+         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_google_lens_integration).apply {
+             isVisible = Config.channel.isNightlyOrDebug || Config.channel.isBeta
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
+index 1a6335c..89aef10 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
+@@ -218,8 +218,6 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+             FxNimbus.features.translations.value().globalSettingsEnabled &&
+                 components.core.store.state.translationEngine.isEngineSupported == true
+ 
+-        findPreference<Preference>(getPreferenceKey(R.string.pref_key_page_summaries))?.isVisible =
+-            components.settings.shakeToSummarizeFeatureFlagEnabled
+ 
+ 
+         if (requireComponents.settings.accountSettingsNewUi) {
+@@ -436,19 +434,11 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+                     SettingsFragmentDirections.actionSettingsFragmentToTranslationsSettingsFragment()
+                 }
+ 
+-                resources.getString(R.string.pref_key_page_summaries) -> {
+-                    SettingsFragmentDirections.actionSettingsFragmentToPageSummariesSettingsFragment()
+-                }
+-
+                 // Privacy and security preferences
+                 resources.getString(R.string.pref_key_private_browsing) -> {
+                     SettingsFragmentDirections.actionSettingsFragmentToPrivateBrowsingFragment()
+                 }
+ 
+-                resources.getString(R.string.pref_key_https_only_settings) -> {
+-                    SettingsFragmentDirections.actionSettingsFragmentToHttpsOnlyFragment()
+-                }
+-
+                 resources.getString(R.string.pref_key_ip_protection_settings) -> {
+                     Vpn.settingsPageTapped.record(Vpn.SettingsPageTappedExtra(entrypoint = "Settings"))
+                     SettingsFragmentDirections.actionSettingsFragmentToIpProtectionFragment(
+@@ -550,10 +540,6 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+                     SettingsFragmentDirections.actionSettingsFragmentToLinkSharingFragment()
+                 }
+ 
+-                resources.getString(R.string.pref_key_remote_improvements) -> {
+-                    SettingsFragmentDirections.actionSettingsFragmentToRemoteImprovementsFragment()
+-                }
+-
+                 resources.getString(R.string.pref_key_open_links_in_apps) -> {
+                     SettingsFragmentDirections.actionSettingsFragmentToOpenLinksInAppsFragment()
+                 }
+@@ -632,7 +618,6 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+             FeatureFlags.customExtensionCollectionFeature,
+         )
+         setupGeckoLogsPreference(settings)
+-        setupHttpsOnlyPreferences(settings)
+         setupIPProtectionPreferences(components.ipProtection.store)
+         setupNotificationPreference(NotificationManagerCompat.from(requireContext()).areNotificationsEnabled())
+ 
+@@ -872,18 +857,6 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+         }
+     }
+ 
+-    @VisibleForTesting
+-    internal fun setupHttpsOnlyPreferences(settings: Settings) {
+-        val httpsOnlyPreference = requirePreference<Preference>(R.string.pref_key_https_only_settings)
+-        httpsOnlyPreference.summary =
+-            when {
+-                !settings.shouldUseHttpsOnly -> getString(R.string.preferences_https_only_off)
+-                settings.shouldUseHttpsOnlyInAllTabs -> getString(R.string.preferences_https_only_on_all)
+-                settings.shouldUseHttpsOnlyInPrivateTabsOnly -> getString(R.string.preferences_https_only_on_private)
+-                else -> null
+-            }
+-    }
+-
+     @VisibleForTesting
+     internal fun setupIPProtectionPreferences(ipProtectionStore: IPProtectionStore) {
+         findPreference<IPProtectionPreference>(getPreferenceKey(R.string.pref_key_ip_protection_settings))?.apply {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/TabsSettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/TabsSettingsFragment.kt
+index c73a7c1..70e4fc6 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/TabsSettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/TabsSettingsFragment.kt
+@@ -27,7 +27,6 @@ class TabsSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
+     private lateinit var radioOneWeek: RadioButtonPreference
+     private lateinit var radioOneMonth: RadioButtonPreference
+     private lateinit var inactiveTabs: SwitchPreferenceCompat
+-    private lateinit var privacyReport: SwitchPreferenceCompat
+     private lateinit var tabGroups: SwitchPreferenceCompat
+     private val args by navArgs<TabsSettingsFragmentArgs>()
+ 
+@@ -73,12 +72,6 @@ class TabsSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
+                 it.onPreferenceChangeListener = SharedPreferenceUpdater()
+             }
+ 
+-        privacyReport =
+-            requirePreference<SwitchPreferenceCompat>(R.string.pref_key_privacy_report_tab_manager).also {
+-                it.isChecked = requireComponents.settings.showPrivacyReportInTabManager
+-                it.onPreferenceChangeListener = SharedPreferenceUpdater()
+-            }
+-
+         tabGroups =
+             requirePreference<SwitchPreferenceCompat>(R.string.pref_key_tab_groups).also {
+                 it.isChecked = requireComponents.settings.tabGroupsEnabled
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ai/AIFeatureMetadataDestination.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ai/AIFeatureMetadataDestination.kt
+index 8c9fe30..4e06aa6 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ai/AIFeatureMetadataDestination.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ai/AIFeatureMetadataDestination.kt
+@@ -8,7 +8,6 @@ import androidx.annotation.StringRes
+ import androidx.fragment.app.Fragment
+ import androidx.navigation.fragment.findNavController
+ import mozilla.components.concept.ai.controls.AIFeatureMetadata
+-import mozilla.components.feature.summarize.PageSummaryFeature
+ import org.mozilla.fenix.R
+ import org.mozilla.fenix.settings.SupportUtils
+ import org.mozilla.fenix.translations.TranslationsAIControllableFeature
+@@ -28,11 +27,6 @@ data class Destination(val id: Int, override val label: Int) : AIFeatureMetadata
+ val AIFeatureMetadata.destination: AIFeatureMetadataDestination?
+     get() =
+         when (id) {
+-            PageSummaryFeature.id ->
+-                Destination(
+-                    id = R.id.action_aiControlsFragment_to_pageSummariesSettingsFragment,
+-                    label = R.string.ai_controls_more_page_summary_settings,
+-                )
+             TranslationsAIControllableFeature.id ->
+                 Destination(
+                     id = R.id.action_aiControlsFragment_to_translationsSettingsFragment,
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/pagesummaries/PageSummariesSettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/pagesummaries/PageSummariesSettingsFragment.kt
+deleted file mode 100644
+index ea97dfe..0000000
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/pagesummaries/PageSummariesSettingsFragment.kt
++++ /dev/null
+@@ -1,90 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-package org.mozilla.fenix.settings.pagesummaries
+-
+-import android.os.Bundle
+-import android.view.LayoutInflater
+-import android.view.View
+-import android.view.ViewGroup
+-import androidx.compose.foundation.layout.padding
+-import androidx.compose.runtime.LaunchedEffect
+-import androidx.compose.runtime.getValue
+-import androidx.compose.ui.Modifier
+-import androidx.compose.ui.unit.dp
+-import androidx.fragment.app.Fragment
+-import androidx.fragment.compose.content
+-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+-import androidx.lifecycle.lifecycleScope
+-import mozilla.components.feature.summarize.settings.LearnMoreHandled
+-import mozilla.components.feature.summarize.settings.SummarizeSettingsContent
+-import mozilla.components.feature.summarize.settings.SummarizeSettingsMiddleware
+-import mozilla.components.feature.summarize.settings.SummarizeSettingsState
+-import mozilla.components.feature.summarize.settings.SummarizeSettingsStore
+-import mozilla.components.feature.summarize.settings.asMiddleware
+-import mozilla.components.feature.summarize.settings.summarizeSettingsReducer
+-import org.mozilla.fenix.R
+-import org.mozilla.fenix.e2e.SystemInsetsPaddedFragment
+-import org.mozilla.fenix.ext.requireComponents
+-import org.mozilla.fenix.ext.showToolbar
+-import org.mozilla.fenix.settings.SupportUtils
+-import org.mozilla.fenix.theme.FirefoxTheme
+-
+-/** A fragment displaying the Page Summaries settings screen. */
+-class PageSummariesSettingsFragment : Fragment(), SystemInsetsPaddedFragment {
+-
+-    override fun onResume() {
+-        super.onResume()
+-        showToolbar(getString(R.string.preferences_page_summaries))
+-    }
+-
+-    override fun onCreateView(
+-        inflater: LayoutInflater,
+-        container: ViewGroup?,
+-        savedInstanceState: Bundle?,
+-    ): View {
+-        val summarizeSettings = requireComponents.summarizationSettings
+-        val cache = requireComponents.core.summarizationSettingsBinding
+-        val store =
+-            SummarizeSettingsStore(
+-                initialState =
+-                    SummarizeSettingsState(
+-                        isFeatureEnabled = cache.isFeatureEnabled.value,
+-                        isGestureEnabled = cache.isGestureEnabled.value,
+-                        shakeSensitivity = cache.shakeSensitivity.value,
+-                    ),
+-                reducer = ::summarizeSettingsReducer,
+-                middleware =
+-                    listOf(
+-                        SummarizeSettingsMiddleware(
+-                                settings = summarizeSettings,
+-                                scope = viewLifecycleOwner.lifecycleScope,
+-                            )
+-                            .asMiddleware()
+-                    ),
+-            )
+-
+-        return content {
+-            val state by store.stateFlow.collectAsStateWithLifecycle()
+-            LaunchedEffect(state.isLearnMoreRequested) {
+-                if (state.isLearnMoreRequested) {
+-                    openLearnMoreLink()
+-                    store.dispatch(LearnMoreHandled)
+-                }
+-            }
+-
+-            FirefoxTheme {
+-                SummarizeSettingsContent(
+-                    store = store,
+-                    modifier = Modifier.padding(horizontal = 16.dp),
+-                )
+-            }
+-        }
+-    }
+-
+-    private fun openLearnMoreLink() {
+-        val url = SupportUtils.getGenericSumoURLForTopic(SupportUtils.SumoTopic.PAGE_SUMMARIZATION)
+-        SupportUtils.launchSandboxCustomTab(requireContext(), url)
+-    }
+-}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/pagesummaries/PageSummariesSettingsSearchProvider.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/pagesummaries/PageSummariesSettingsSearchProvider.kt
+deleted file mode 100644
+index ed954dc..0000000
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/pagesummaries/PageSummariesSettingsSearchProvider.kt
++++ /dev/null
+@@ -1,67 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-package org.mozilla.fenix.settings.pagesummaries
+-
+-import android.content.Context
+-import mozilla.components.feature.summarize.R as summariesR
+-import org.mozilla.fenix.settings.settingssearch.PreferenceFileInformation
+-import org.mozilla.fenix.settings.settingssearch.SettingsSearchItem
+-import org.mozilla.fenix.settings.settingssearch.SettingsSearchProvider
+-import org.mozilla.fenix.summarization.onboarding.SummarizationFeatureDiscoveryConfiguration
+-
+-/**
+- * [SettingsSearchProvider] for making "Page summaries" discoverable in settings search
+- *
+- * Returns an empty list when the feature is not available, so the feature is not indexed.
+- */
+-class PageSummariesSettingsSearchProvider(
+-    val summarizationFeatureConfiguration: SummarizationFeatureDiscoveryConfiguration
+-) : SettingsSearchProvider {
+-
+-    private val preferenceFileInformation = PreferenceFileInformation.PageSummariesPreferences
+-
+-    override fun getSearchItems(context: Context): List<SettingsSearchItem> {
+-        if (!summarizationFeatureConfiguration.isFeatureAvailable) return emptyList()
+-
+-        return buildList {
+-            add(
+-                SettingsSearchItem(
+-                    title = context.getString(summariesR.string.mozac_summarize_settings_summarize_pages),
+-                    summary = context.getString(summariesR.string.mozac_summarize_settings_summarize_pages_cloud),
+-                    preferenceKey = Section.Feature.key,
+-                    categoryHeader = context.getString(preferenceFileInformation.categoryHeaderResourceId),
+-                    preferenceFileInformation = preferenceFileInformation,
+-                )
+-            )
+-            add(
+-                SettingsSearchItem(
+-                    title = context.getString(summariesR.string.mozac_summarize_settings_shake_to_summarize),
+-                    summary =
+-                        context.getString(summariesR.string.mozac_summarize_settings_shake_to_summarize_description),
+-                    preferenceKey = Section.Gestures.key,
+-                    categoryHeader = context.getString(preferenceFileInformation.categoryHeaderResourceId),
+-                    preferenceFileInformation = preferenceFileInformation,
+-                )
+-            )
+-        }
+-    }
+-
+-    /** Preference sections for the "Page summaries" settings */
+-    private sealed interface Section {
+-        val key: String
+-
+-        /** The page summaries feature section */
+-        data object Feature : Section {
+-            override val key: String
+-                get() = "PAGE_SUMMARIES_FEATURE"
+-        }
+-
+-        /** The page summaries gestures section */
+-        data object Gestures : Section {
+-            override val key: String
+-                get() = "PAGE_SUMMARIES_GESTURES"
+-        }
+-    }
+-}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/settingssearch/PreferenceFileInformation.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/settingssearch/PreferenceFileInformation.kt
+index 08049f3..6f0df25 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/settingssearch/PreferenceFileInformation.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/settingssearch/PreferenceFileInformation.kt
+@@ -181,17 +181,6 @@ sealed class PreferenceFileInformation(
+             fragmentId = R.id.aiControlsFragment,
+         )
+ 
+-    /**
+-     * Represents the "Page summaries" settings screen. This screen is compose-based and has no backing XML preference
+-     * file.
+-     */
+-    object PageSummariesPreferences :
+-        PreferenceFileInformation(
+-            topBreadcrumbResourceId = R.string.preferences_page_summaries,
+-            categoryHeaderResourceId = R.string.preferences_category_general,
+-            fragmentId = R.id.pageSummariesSettingsFragment,
+-        )
+-
+     /**
+      * Represents the "Firefox Labs" settings screen. This screen is Compose-based and has no backing XML preference
+      * file.
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/trackingprotection/TrackersBlockedCard.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/trackingprotection/TrackersBlockedCard.kt
+index cf3f8c5..91a3cf4 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/trackingprotection/TrackersBlockedCard.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/trackingprotection/TrackersBlockedCard.kt
+@@ -206,9 +206,7 @@ private fun ProtectionStatusPill(
+ 
+         Text(
+             text =
+-                if (longfoxEnabled) {
+-                    stringResource(R.string.help_catch_trackers)
+-                } else if (trackersBlockedCount > 0) {
++                if (trackersBlockedCount > 0) {
+                     pluralStringResource(
+                         R.plurals.trackers_blocked_count_2,
+                         trackersBlockedCount,
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
+index e2b78b6..e167000 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
+@@ -307,18 +307,10 @@ class Settings(
+         )
+ 
+     /** Indicates whether or not the privacy report should be shown on the home screen. */
+-    var showPrivacyReportFeature by
+-        booleanPreference(
+-            appContext.getPreferenceKey(R.string.pref_key_privacy_report),
+-            default = { homescreenSections[HomeScreenSection.PRIVACY_REPORT] == true },
+-        )
++    val showPrivacyReportFeature: Boolean get() = false
+ 
+     /** Indicates whether or not the privacy report should be shown in the tab manager. */
+-    var showPrivacyReportInTabManager by
+-        booleanPreference(
+-            appContext.getPreferenceKey(R.string.pref_key_privacy_report_tab_manager),
+-            default = true,
+-        )
++    val showPrivacyReportInTabManager: Boolean get() = false
+ 
+     private val homescreenSections: Map<HomeScreenSection, Boolean>
+         get() = FxNimbus.features.homescreen.value().sectionsEnabled
+@@ -864,17 +856,6 @@ class Settings(
+             default = false,
+         )
+ 
+-    /**
+-     * Controls whether the user is opted into rollouts (remote improvements). Rollouts are completely decoupled from
+-     * telemetry and experiments, so users can receive feature updates regardless of their telemetry or experiment
+-     * settings.
+-     */
+-    var isRolloutsEnabled by
+-        booleanPreference(
+-            key = appContext.getPreferenceKey(R.string.pref_key_rollouts),
+-            default = { appContext.components.nimbus.sdk.rolloutParticipation },
+-        )
+-
+     /**
+      * Timestamp in milliseconds when the "Set as default browser" system prompt was requested. Used to calculate the
+      * response time and detect if the prompt was automatically suppressed by the system (e.g., when "Don't ask again"
+@@ -1279,24 +1260,6 @@ class Settings(
+             default = false,
+         )
+ 
+-    var shouldUseHttpsOnly by
+-        booleanPreference(
+-            appContext.getPreferenceKey(R.string.pref_key_https_only),
+-            default = false,
+-        )
+-
+-    var shouldUseHttpsOnlyInAllTabs by
+-        booleanPreference(
+-            appContext.getPreferenceKey(R.string.pref_key_https_only_in_all_tabs),
+-            default = true,
+-        )
+-
+-    var shouldUseHttpsOnlyInPrivateTabsOnly by
+-        booleanPreference(
+-            appContext.getPreferenceKey(R.string.pref_key_https_only_in_private_tabs),
+-            default = false,
+-        )
+-
+     var shouldUseTrackingProtection by
+         booleanPreference(
+             appContext.getPreferenceKey(R.string.pref_key_tracking_protection),
+@@ -2583,15 +2546,7 @@ class Settings(
+         )
+ 
+     /** Get the current mode for how https-only is enabled. */
+-    fun getHttpsOnlyMode(): HttpsOnlyMode {
+-        return if (!shouldUseHttpsOnly) {
+-            HttpsOnlyMode.DISABLED
+-        } else if (shouldUseHttpsOnlyInPrivateTabsOnly) {
+-            HttpsOnlyMode.ENABLED_PRIVATE_ONLY
+-        } else {
+-            HttpsOnlyMode.ENABLED
+-        }
+-    }
++    fun getHttpsOnlyMode(): HttpsOnlyMode = HttpsOnlyMode.DISABLED
+ 
+     var setAsDefaultGrowthSent by
+         booleanPreference(
+@@ -2901,11 +2856,7 @@ class Settings(
+         )
+ 
+     /** Nimbus controlled feature flag that Indicates if the Shake to Summarize feature should be enabled */
+-    var shakeToSummarizeFeatureFlagEnabled by
+-        booleanPreference(
+-            key = appContext.getPreferenceKey(R.string.pref_key_enable_shake_to_summarize),
+-            default = { FxNimbus.features.shakeToSummarize.value().enabled },
+-        )
++    val shakeToSummarizeFeatureFlagEnabled: Boolean get() = false
+ 
+     /**
+      * Secret-settings override for the tab reload cover base feature. Defaults to the Nimbus `tab-reload-cover.enabled`
+@@ -3465,11 +3416,7 @@ class Settings(
+         )
+ 
+     /** Whether Longfox is enabled. */
+-    var longfoxEnabled by
+-        booleanPreference(
+-            key = appContext.getPreferenceKey(R.string.pref_key_enable_longfox),
+-            default = { FxNimbus.features.longfox.value().enabled },
+-        )
++    val longfoxEnabled: Boolean get() = false
+ 
+     /**
+      * Number of times the app has been foregrounded (cold start or returned from background). Used to gate the longfox
+diff --git a/mobile/android/fenix/app/src/main/res/layout/settings_https_only.xml b/mobile/android/fenix/app/src/main/res/layout/settings_https_only.xml
+deleted file mode 100644
+index de0a8b9..0000000
+--- a/mobile/android/fenix/app/src/main/res/layout/settings_https_only.xml
++++ /dev/null
+@@ -1,108 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<!-- This Source Code Form is subject to the terms of the Mozilla Public
+-   - License, v. 2.0. If a copy of the MPL was not distributed with this
+-   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+-<androidx.constraintlayout.widget.ConstraintLayout
+-    xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:app="http://schemas.android.com/apk/res-auto"
+-    xmlns:tools="http://schemas.android.com/tools"
+-    android:layout_width="match_parent"
+-    android:layout_height="wrap_content">
+-
+-    <TextView
+-        android:id="@+id/https_only_title"
+-        android:layout_width="0dp"
+-        android:layout_height="wrap_content"
+-        android:layout_marginStart="16dp"
+-        android:layout_marginTop="16dp"
+-        android:layout_marginBottom="2dp"
+-        android:clickable="false"
+-        app:lineHeight="24.sp"
+-        android:text="@string/preferences_https_only_title"
+-        android:textAppearance="@style/ListItemTextStyle"
+-        android:textSize="16sp"
+-        app:layout_constraintBottom_toTopOf="@id/https_only_summary"
+-        app:layout_constraintEnd_toStartOf="@id/https_only_switch"
+-        app:layout_constraintStart_toStartOf="parent"
+-        app:layout_constraintTop_toTopOf="parent"
+-        tools:targetApi="p" />
+-
+-    <TextView
+-        android:id="@+id/https_only_summary"
+-        android:layout_width="0dp"
+-        android:layout_height="wrap_content"
+-        app:lineHeight="16.sp"
+-        android:textColor="?attr/colorOnSurfaceVariant"
+-        android:textColorLink="?attr/colorOnSurfaceVariant"
+-        android:textSize="12sp"
+-        app:layout_constraintBottom_toTopOf="@id/https_only_modes"
+-        app:layout_constraintEnd_toEndOf="@id/https_only_title"
+-        app:layout_constraintStart_toStartOf="@id/https_only_title"
+-        app:layout_constraintTop_toBottomOf="@id/https_only_title"
+-        tools:targetApi="p"
+-        tools:text="@string/preferences_https_only_summary" />
+-
+-    <com.google.android.material.materialswitch.MaterialSwitch
+-        android:id="@+id/https_only_switch"
+-        android:layout_width="wrap_content"
+-        android:layout_height="wrap_content"
+-        android:minHeight="48dp"
+-        android:paddingStart="18dp"
+-        android:paddingEnd="18dp"
+-        android:textColor="@color/state_list_text_color"
+-        android:textOff="@string/studies_off"
+-        android:textOn="@string/studies_on"
+-        app:layout_constraintEnd_toEndOf="parent"
+-        app:layout_constraintTop_toTopOf="@id/https_only_title" />
+-
+-    <RadioGroup
+-        android:id="@+id/https_only_modes"
+-        android:layout_width="match_parent"
+-        android:layout_height="wrap_content"
+-        android:layout_marginTop="10dp"
+-        app:layout_constraintEnd_toEndOf="parent"
+-        app:layout_constraintStart_toStartOf="parent"
+-        app:layout_constraintTop_toBottomOf="@id/https_only_summary">
+-
+-        <org.mozilla.fenix.settings.PreferenceBackedRadioButton
+-            android:id="@+id/https_only_all_tabs"
+-            android:layout_width="match_parent"
+-            android:layout_height="wrap_content"
+-            android:minHeight="48dp"
+-            android:background="?android:attr/selectableItemBackground"
+-            android:button="@null"
+-            android:textColor="?attr/colorOnSurface"
+-            android:drawablePadding="@dimen/radio_button_preference_drawable_padding"
+-            android:paddingStart="@dimen/radio_button_preference_horizontal"
+-            android:paddingTop="@dimen/radio_button_preference_vertical"
+-            android:paddingEnd="@dimen/radio_button_preference_horizontal"
+-            android:paddingBottom="@dimen/radio_button_preference_vertical"
+-            android:text="@string/preferences_https_only_in_all_tabs"
+-            android:textAppearance="?android:attr/textAppearanceListItem"
+-            android:textSize="16sp"
+-            app:drawableStartCompat="?android:attr/listChoiceIndicatorSingle"
+-            app:preferenceKey="@string/pref_key_https_only_in_all_tabs"
+-            app:preferenceKeyDefaultValue="true" />
+-
+-        <org.mozilla.fenix.settings.PreferenceBackedRadioButton
+-            android:id="@+id/https_only_private_tabs"
+-            android:layout_width="match_parent"
+-            android:layout_height="wrap_content"
+-            android:minHeight="48dp"
+-            android:textColor="?attr/colorOnSurface"
+-            android:background="?android:attr/selectableItemBackground"
+-            android:button="@null"
+-            android:drawablePadding="@dimen/radio_button_preference_drawable_padding"
+-            android:paddingStart="@dimen/radio_button_preference_horizontal"
+-            android:paddingTop="@dimen/radio_button_preference_vertical"
+-            android:paddingEnd="@dimen/radio_button_preference_horizontal"
+-            android:paddingBottom="@dimen/radio_button_preference_vertical"
+-            android:text="@string/preferences_https_only_in_private_tabs"
+-            android:textAppearance="?android:attr/textAppearanceListItem"
+-            android:textSize="16sp"
+-            app:drawableStartCompat="?android:attr/listChoiceIndicatorSingle"
+-            app:preferenceKey="@string/pref_key_https_only_in_private_tabs"
+-            app:preferenceKeyDefaultValue="false" />
+-    </RadioGroup>
+-
+-</androidx.constraintlayout.widget.ConstraintLayout>
+diff --git a/mobile/android/fenix/app/src/main/res/navigation/nav_graph.xml b/mobile/android/fenix/app/src/main/res/navigation/nav_graph.xml
+index 66b6728..000cd45 100644
+--- a/mobile/android/fenix/app/src/main/res/navigation/nav_graph.xml
++++ b/mobile/android/fenix/app/src/main/res/navigation/nav_graph.xml
+@@ -701,13 +701,6 @@
+             app:exitAnim="@anim/slide_out_left"
+             app:popEnterAnim="@anim/slide_in_left"
+             app:popExitAnim="@anim/slide_out_right" />
+-        <action
+-            android:id="@+id/action_settingsFragment_to_httpsOnlyFragment"
+-            app:destination="@id/httpsOnlyFragment"
+-            app:enterAnim="@anim/slide_in_right"
+-            app:exitAnim="@anim/slide_out_left"
+-            app:popEnterAnim="@anim/slide_in_left"
+-            app:popExitAnim="@anim/slide_out_right" />
+         <action
+             android:id="@+id/action_settingsFragment_to_ipProtectionFragment"
+             app:destination="@id/ipProtectionFragment"
+@@ -757,13 +750,6 @@
+             app:exitAnim="@anim/slide_out_left"
+             app:popEnterAnim="@anim/slide_in_left"
+             app:popExitAnim="@anim/slide_out_right" />
+-        <action
+-            android:id="@+id/action_settingsFragment_to_pageSummariesSettingsFragment"
+-            app:destination="@id/pageSummariesSettingsFragment"
+-            app:enterAnim="@anim/slide_in_right"
+-            app:exitAnim="@anim/slide_out_left"
+-            app:popEnterAnim="@anim/slide_in_left"
+-            app:popExitAnim="@anim/slide_out_right" />
+         <action
+             android:id="@+id/action_settingsFragment_to_addonsFragment"
+             app:destination="@id/addons_management_graph"
+@@ -792,13 +778,6 @@
+             app:exitAnim="@anim/slide_out_left"
+             app:popEnterAnim="@anim/slide_in_left"
+             app:popExitAnim="@anim/slide_out_right" />
+-        <action
+-            android:id="@+id/action_settingsFragment_to_remoteImprovementsFragment"
+-            app:destination="@id/remoteImprovementsFragment"
+-            app:enterAnim="@anim/slide_in_right"
+-            app:exitAnim="@anim/slide_out_left"
+-            app:popEnterAnim="@anim/slide_in_left"
+-            app:popExitAnim="@anim/slide_out_right" />
+         <action
+             android:id="@+id/action_settingsFragment_to_tabsSettingsFragment"
+             app:destination="@id/tabsSettingsFragment"
+@@ -913,13 +892,6 @@
+             app:exitAnim="@anim/slide_out_left"
+             app:popEnterAnim="@anim/slide_in_left"
+             app:popExitAnim="@anim/slide_out_right" />
+-        <action
+-            android:id="@+id/action_aiControlsFragment_to_pageSummariesSettingsFragment"
+-            app:destination="@id/pageSummariesSettingsFragment"
+-            app:enterAnim="@anim/slide_in_right"
+-            app:exitAnim="@anim/slide_out_left"
+-            app:popEnterAnim="@anim/slide_in_left"
+-            app:popExitAnim="@anim/slide_out_right" />
+         <argument
+             android:name="preference_to_scroll_to"
+             android:defaultValue="@null"
+@@ -1130,10 +1102,6 @@
+             app:argType="string"
+             app:nullable="true" />
+     </fragment>
+-    <fragment
+-        android:id="@+id/httpsOnlyFragment"
+-        android:name="org.mozilla.fenix.settings.HttpsOnlyFragment"
+-        android:label="@string/preferences_https_only_title" />
+     <fragment
+         android:id="@+id/trackingProtectionFragment"
+         android:name="org.mozilla.fenix.settings.TrackingProtectionFragment">
+@@ -1181,9 +1149,6 @@
+     <fragment
+         android:id="@+id/linkSharingFragment"
+         android:name="org.mozilla.fenix.settings.LinkSharingFragment" />
+-    <fragment
+-        android:id="@+id/remoteImprovementsFragment"
+-        android:name="org.mozilla.fenix.settings.RemoteImprovementsFragment" />
+     <fragment
+         android:id="@+id/deleteBrowsingDataFragment"
+         android:name="org.mozilla.fenix.settings.deletebrowsingdata.DeleteBrowsingDataFragment"
+@@ -1688,9 +1653,6 @@
+             app:destination="@id/turnOnSyncFragment" />
+     </dialog>
+ 
+-    <fragment
+-        android:id="@+id/pageSummariesSettingsFragment"
+-        android:name="org.mozilla.fenix.settings.pagesummaries.PageSummariesSettingsFragment" />
+ 
+     <navigation
+         android:id="@+id/translations_settings_graph"
+diff --git a/mobile/android/fenix/app/src/main/res/xml/customization_preferences.xml b/mobile/android/fenix/app/src/main/res/xml/customization_preferences.xml
+index eda8038..1f6b346 100644
+--- a/mobile/android/fenix/app/src/main/res/xml/customization_preferences.xml
++++ b/mobile/android/fenix/app/src/main/res/xml/customization_preferences.xml
+@@ -146,9 +146,5 @@
+         <androidx.preference.SwitchPreferenceCompat
+             android:key="@string/pref_key_swipe_toolbar_show_tabs"
+             android:title="@string/preference_gestures_swipe_toolbar_show_tabs_2" />
+-        <androidx.preference.SwitchPreferenceCompat
+-            android:key="@string/pref_key_shake_gesture_enabled"
+-            android:title="@string/preferences_shake_to_summarize"
+-            app:isPreferenceVisible="false" />
+     </androidx.preference.PreferenceCategory>
+ </androidx.preference.PreferenceScreen>
+diff --git a/mobile/android/fenix/app/src/main/res/xml/home_preferences.xml b/mobile/android/fenix/app/src/main/res/xml/home_preferences.xml
+index 4fee539..741471b 100644
+--- a/mobile/android/fenix/app/src/main/res/xml/home_preferences.xml
++++ b/mobile/android/fenix/app/src/main/res/xml/home_preferences.xml
+@@ -19,9 +19,6 @@
+       android:key="@string/pref_key_show_homepage_weather_widget"
+       android:title="@string/customize_toggle_weather" />
+ 
+-    <androidx.preference.SwitchPreferenceCompat
+-        android:key="@string/pref_key_privacy_report"
+-        android:title="@string/customize_toggle_privacy_report" />
+ 
+     <androidx.preference.SwitchPreferenceCompat
+         android:key="@string/pref_key_recent_tabs"
+diff --git a/mobile/android/fenix/app/src/main/res/xml/preferences.xml b/mobile/android/fenix/app/src/main/res/xml/preferences.xml
+index 672683a..168bc5d 100644
+--- a/mobile/android/fenix/app/src/main/res/xml/preferences.xml
++++ b/mobile/android/fenix/app/src/main/res/xml/preferences.xml
+@@ -89,11 +89,6 @@
+             app:isPreferenceVisible="false"
+             android:title="@string/preferences_translations" />
+ 
+-        <androidx.preference.Preference
+-            android:key="@string/pref_key_page_summaries"
+-            app:iconSpaceReserved="false"
+-            app:isPreferenceVisible="false"
+-            android:title="@string/preferences_page_summaries" />
+ 
+         <androidx.preference.Preference
+             android:key="@string/pref_key_import_bookmarks"
+@@ -123,10 +118,6 @@
+             app:isPreferenceVisible="false"
+             app:allowDividerAbove="false"/>
+ 
+-        <androidx.preference.Preference
+-            android:key="@string/pref_key_https_only_settings"
+-            app:iconSpaceReserved="false"
+-            android:title="@string/preferences_https_only_title" />
+ 
+         <androidx.preference.Preference
+             android:key="@string/pref_key_doh_settings"
+@@ -196,10 +187,6 @@
+             app:iconSpaceReserved="false"
+             android:title="@string/preferences_downloads_2" />
+ 
+-        <androidx.preference.Preference
+-            android:key="@string/pref_key_remote_improvements"
+-            android:title="@string/preferences_remote_improvements"
+-            app:iconSpaceReserved="false" />
+ 
+         <androidx.preference.SwitchPreferenceCompat
+             android:key="@string/pref_key_remote_debugging"
+diff --git a/mobile/android/fenix/app/src/main/res/xml/remote_improvements_preferences.xml b/mobile/android/fenix/app/src/main/res/xml/remote_improvements_preferences.xml
+deleted file mode 100644
+index 0e6ec44..0000000
+--- a/mobile/android/fenix/app/src/main/res/xml/remote_improvements_preferences.xml
++++ /dev/null
+@@ -1,18 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<!-- This Source Code Form is subject to the terms of the Mozilla Public
+-   - License, v. 2.0. If a copy of the MPL was not distributed with this
+-   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+-<androidx.preference.PreferenceScreen
+-    xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:app="http://schemas.android.com/apk/res-auto">
+-    <SwitchPreferenceCompat
+-        android:defaultValue="true"
+-        android:key="@string/pref_key_rollouts"
+-        android:title="@string/remote_improvements_title"
+-        android:summary="@string/remote_improvements_description"
+-        app:iconSpaceReserved="false" />
+-    <Preference
+-        android:key="@string/pref_key_rollouts_learn_more"
+-        android:title="@string/remote_improvements_learn_more"
+-        app:iconSpaceReserved="false" />
+-</androidx.preference.PreferenceScreen>
+diff --git a/mobile/android/fenix/app/src/main/res/xml/secret_settings_preferences.xml b/mobile/android/fenix/app/src/main/res/xml/secret_settings_preferences.xml
+index de17515..8487491 100644
+--- a/mobile/android/fenix/app/src/main/res/xml/secret_settings_preferences.xml
++++ b/mobile/android/fenix/app/src/main/res/xml/secret_settings_preferences.xml
+@@ -239,11 +239,6 @@
+       android:key="@string/pref_key_native_share_sheet"
+       android:title="@string/preferences_debug_settings_native_android_share_sheet"
+       app:iconSpaceReserved="false" />
+-    <SwitchPreferenceCompat
+-      android:defaultValue="false"
+-      android:key="@string/pref_key_enable_shake_to_summarize"
+-      android:title="@string/preferences_key_enable_shake_to_summarize"
+-      app:iconSpaceReserved="false" />
+     <SwitchPreferenceCompat
+       android:defaultValue="false"
+       android:key="@string/pref_key_enable_listen_to_page"
+@@ -277,10 +272,6 @@
+       android:key="@string/pref_key_enable_import_bookmarks"
+       android:title="@string/preferences_debug_settings_import_bookmarks"
+       app:iconSpaceReserved="false" />
+-    <SwitchPreferenceCompat
+-      android:key="@string/pref_key_enable_longfox"
+-      android:title="@string/preferences_debug_settings_enable_longfox"
+-      app:iconSpaceReserved="false" />
+     <SwitchPreferenceCompat
+       android:key="@string/pref_key_enable_ip_protection"
+       android:title="@string/preferences_debug_settings_ip_protection"
+diff --git a/mobile/android/fenix/app/src/main/res/xml/tabs_preferences.xml b/mobile/android/fenix/app/src/main/res/xml/tabs_preferences.xml
+index 8584f91..e74f08a 100644
+--- a/mobile/android/fenix/app/src/main/res/xml/tabs_preferences.xml
++++ b/mobile/android/fenix/app/src/main/res/xml/tabs_preferences.xml
+@@ -63,14 +63,4 @@
+             android:title="@string/preferences_tab_groups_title" />
+     </androidx.preference.PreferenceCategory>
+ 
+-    <androidx.preference.PreferenceCategory
+-        android:layout="@layout/preference_cat_style"
+-        android:title="@string/preferences_privacy_report"
+-        app:allowDividerAbove="true"
+-        app:iconSpaceReserved="false">
+-        <androidx.preference.SwitchPreferenceCompat
+-            android:defaultValue="true"
+-            android:key="@string/pref_key_privacy_report_tab_manager"
+-            android:title="@string/preferences_privacy_report_title" />
+-    </androidx.preference.PreferenceCategory>
+ </androidx.preference.PreferenceScreen>
