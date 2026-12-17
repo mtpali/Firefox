@@ -1,0 +1,65 @@
+diff --git a/mobile/android/android-components/components/feature/downloads/src/test/java/mozilla/components/feature/downloads/BlackTransferTest.kt b/mobile/android/android-components/components/feature/downloads/src/test/java/mozilla/components/feature/downloads/BlackTransferTest.kt
+new file mode 100644
+index 0000000..7012b6c
+--- /dev/null
++++ b/mobile/android/android-components/components/feature/downloads/src/test/java/mozilla/components/feature/downloads/BlackTransferTest.kt
+@@ -0,0 +1,59 @@
++package mozilla.components.feature.downloads
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class BlackTransferTest {
++    private val first = byteArrayOf(1, 2, 3)
++    private val second = byteArrayOf(4, 5, 6)
++    private val complete = first + second
++
++    @Test fun usesOnlyValidatedTail() {
++        val source = (first + byteArrayOf(0, 0, 0)).inputStream()
++        BlackTail(source, 3) {
++            BlackTail.validated(second.inputStream(), 3, 6, 206, "e", "e", "bytes 3-5/6")
++        }.use { assertArrayEquals(complete, it.readBytes()) }
++        assertEquals(3, source.available())
++    }
++
++    @Test fun originalIsAvailableOnError() {
++        BlackTail(complete.inputStream(), 3) { throw java.io.IOException() }.use {
++            assertArrayEquals(complete, it.readBytes())
++        }
++        BlackTail(complete.inputStream(), 3) { null }.use {
++            for (byte in complete) assertEquals(byte.toInt(), it.read())
++            assertEquals(-1, it.read())
++        }
++    }
++
++    @Test fun neverMixRepresentations() {
++        fun parse(bytes: ByteArray = second, status: Int = 206, tag: String? = "a", range: String? = "bytes 3-5/6") =
++            BlackTail.validated(bytes.inputStream(), 3, 6, status, "a", tag, range)
++        assertNull(parse(status = 200))
++        assertNull(parse(status = 302))
++        assertNull(parse(tag = "b"))
++        assertNull(parse(tag = null))
++        assertNull(parse(range = "bytes 2-4/6"))
++        assertNull(parse(range = "bytes 3-5/7"))
++        assertNull(parse(range = null))
++        assertNull(parse(bytes = second.copyOf(2)))
++        assertNull(parse(bytes = complete))
++    }
++
++    @Test fun boundaries() {
++        val data = ByteArray(65539) { (it % 251).toByte() }
++        for (split in listOf(1, 100, 32767, 32768, 32769, data.size - 1)) {
++            BlackTail(data.copyOf(split).inputStream(), split.toLong()) {
++                data.copyOfRange(split, data.size)
++            }.use { assertArrayEquals(data, it.readBytes()) }
++        }
++    }
++
++    @Test fun speedUsesMonotonicTime() {
++        val pace = BlackPace(64, 0)
++        assertEquals(500L, pace.waitMillis(32768, 0L))
++        assertEquals(250L, pace.waitMillis(32768, 750000000L))
++        assertEquals(0L, pace.waitMillis(32768, 2000000000L))
++        assertEquals(0L, BlackPace(0, 0).waitMillis(16384, 0L))
++    }
++}
