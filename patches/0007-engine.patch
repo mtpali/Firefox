@@ -1,0 +1,93 @@
+diff --git a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/Autofill.java b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/Autofill.java
+index 03fc53b..52b2c55 100644
+--- a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/Autofill.java
++++ b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/Autofill.java
+@@ -547,6 +547,13 @@ public class Autofill {
+       if (!"input".equals(node.getTag())) {
+         return;
+       }
++      final String autocomplete = node.getAttributes().get("autocomplete");
++      if (autocomplete != null
++          && java.util.Arrays.asList(autocomplete.toLowerCase(Locale.ROOT).split("\\s+"))
++              .contains("one-time-code")) {
++        structure.setAutofillHints(new String[] {"smsOTPCode"});
++        return;
++      }
+       // LastPass will fill password to the field where setAutofillHints
+       // is unset and setInputType is set.
+       switch (node.getHint()) {
+diff --git a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntimeSettings.java b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntimeSettings.java
+index b8bebd0..6195184 100644
+--- a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntimeSettings.java
++++ b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntimeSettings.java
+@@ -758,6 +758,8 @@ public final class GeckoRuntimeSettings extends RuntimeSettings {
+     return mContentBlocking;
+   }
+ 
++  private final Pref<Boolean> mBlackRevealPassword =
++      new Pref<>("layout.forms.reveal-password-button.enabled", true);
+   /* package */ final Pref<Boolean> mWebManifest = new Pref<Boolean>("dom.manifest.enabled", true);
+   /* package */ final Pref<Boolean> mJavaScript = new Pref<Boolean>("javascript.enabled", true);
+   /* package */ final Pref<Boolean> mRemoteDebugging =
+diff --git a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoSessionSettings.java b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoSessionSettings.java
+index 1ef9617..a9fa23e 100644
+--- a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoSessionSettings.java
++++ b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoSessionSettings.java
+@@ -696,7 +696,13 @@ public final class GeckoSessionSettings implements Parcelable {
+ 
+   /* package */ @NonNull
+   GeckoBundle toBundle() {
+-    return new GeckoBundle(mBundle);
++    final GeckoBundle result = new GeckoBundle(mBundle);
++    final android.content.Context app = org.mozilla.gecko.GeckoAppShell.getApplicationContext();
++    if (app != null) {
++      final String zone = app.getSharedPreferences("black_tools", 0).getString("zone", "");
++      result.putString("blackTimeZone", zone);
++    }
++    return result;
+   }
+ 
+   @Override
+diff --git a/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs b/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs
+index 5c273d0..ead9755 100644
+--- a/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs
++++ b/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs
+@@ -136,6 +136,7 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+           (!usernameField ||
+             element.type != "text" ||
+             element == usernameField ||
++            element.getAutocompleteInfo()?.fieldName == "one-time-code" ||
+             element.getAutocompleteInfo()?.fieldName == "email" ||
+             element.list?.options?.length)
+       )
+@@ -405,8 +406,9 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+    * @param aDoc Document to scan.
+    */
+   scanDocument(aDoc) {
+-    // Add forms first; only check forms with password inputs.
+-    const inputs = aDoc.querySelectorAll("input[type=password]");
++    const inputs = aDoc.querySelectorAll(
++      'input[type=password], input[autocomplete~="one-time-code" i]'
++    );
+     let inputAdded = false;
+     for (let i = 0; i < inputs.length; i++) {
+       if (inputs[i].form) {
+diff --git a/mobile/shared/modules/geckoview/GeckoViewSettings.sys.mjs b/mobile/shared/modules/geckoview/GeckoViewSettings.sys.mjs
+index 8fb59f0..d386565 100644
+--- a/mobile/shared/modules/geckoview/GeckoViewSettings.sys.mjs
++++ b/mobile/shared/modules/geckoview/GeckoViewSettings.sys.mjs
+@@ -75,6 +75,14 @@ export class GeckoViewSettings extends GeckoViewModule {
+     const { settings } = this;
+     debug`onSettingsUpdate: ${settings}`;
+ 
++    const zone = settings.blackTimeZone || "";
++    try {
++      if (this.browsingContext.timezoneOverride !== zone) {
++        this.browsingContext.timezoneOverride = zone;
++      }
++    } catch (error) {
++      console.warn("Cannot set time zone", error);
++    }
+     this.displayMode = settings.displayMode;
+     this.unsafeSessionContextId = settings.unsafeSessionContextId;
+     this.userAgentMode = settings.userAgentMode;
