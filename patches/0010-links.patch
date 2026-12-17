@@ -1,0 +1,132 @@
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+index c5ecf30..c7eef51 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+@@ -28,6 +28,12 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+     private val open = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+         it?.let { uri -> password(uri, true) }
+     }
++    private val exportLinks = host.registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
++        it?.let { uri -> password(uri, false, true) }
++    }
++    private val importLinks = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
++        it?.let { uri -> password(uri, true, true) }
++    }
+     private var busy = false
+     private val context get() = host.requireContext()
+     private val prefs get() = context.components.settings.preferences
+@@ -88,6 +94,8 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         }
+         group.addPreference(privacy)
+         BlackTools(host, group).install()
++        option(R.string.black_links) { if (!busy) exportLinks.launch("links.fblack") }
++        option(R.string.black_restore_links) { if (!busy) importLinks.launch(arrayOf("*/*")) }
+         option(R.string.black_export) { if (!busy) create.launch("shortcuts.fblack") }
+         option(R.string.black_import) { if (!busy) open.launch(arrayOf("*/*")) }
+     }
+@@ -130,7 +138,7 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         Toast.makeText(context, id, Toast.LENGTH_LONG).show()
+     }
+ 
+-    private fun password(uri: Uri, restore: Boolean) {
++    private fun password(uri: Uri, restore: Boolean, links: Boolean = false) {
+         if (busy || uri.scheme != "content") return
+         val field = EditText(context).apply {
+             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+@@ -139,8 +147,13 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             filters = arrayOf(InputFilter.LengthFilter(256))
+         }
+         val dialog = MaterialAlertDialogBuilder(context)
+-            .setTitle(if (restore) R.string.black_import else R.string.black_export)
+-            .setMessage(R.string.black_pass_note).setView(field)
++            .setTitle(when {
++                links && restore -> R.string.black_restore_links
++                links -> R.string.black_links
++                restore -> R.string.black_import
++                else -> R.string.black_export
++            })
++            .setMessage(if (links) R.string.black_links_note else R.string.black_pass_note).setView(field)
+             .setNegativeButton(android.R.string.cancel, null)
+             .setPositiveButton(android.R.string.ok, null).show()
+         dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+@@ -156,15 +169,17 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             busy = true
+             host.lifecycleScope.launch {
+                 try {
+-                    val n = withContext(Dispatchers.IO) { transfer(app, uri, pass, restore) }
++                    val n = withContext(Dispatchers.IO) {
++                        if (links) transferLinks(app, uri, pass, restore) else transfer(app, uri, pass, restore)
++                    }
+                     if (host.isAdded) {
+-                        val label = if (restore) R.string.black_added else R.string.black_saved
++                        val label = if (links) R.string.black_links_ok else if (restore) R.string.black_added else R.string.black_saved
+                         Toast.makeText(app, app.getString(label, n), Toast.LENGTH_LONG).show()
+                     }
+                 } catch (cancel: CancellationException) {
+                     throw cancel
+                 } catch (_: Exception) {
+-                    if (host.isAdded) message(R.string.black_failed)
++                    if (host.isAdded) message(if (links) R.string.black_links_fail else R.string.black_failed)
+                 } finally {
+                     pass.fill(0.toChar())
+                     busy = false
+@@ -173,6 +188,46 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         }
+     }
+ 
++    private suspend fun transferLinks(app: Context, uri: Uri, pass: CharArray, restore: Boolean): Int {
++        val resolver = app.contentResolver
++        val core = app.components.core
++        val storage = core.bookmarksStorage
++        val mobile = mozilla.appservices.places.BookmarkRoot.Mobile.id
++        if (restore) {
++            val entries = requireNotNull(resolver.openInputStream(uri)).use { ShortcutArchive.decode(it, pass) }
++            val folder = storage.addFolder(mobile, "Firefox Black " + java.time.LocalDate.now()).getOrThrow()
++            try {
++                for ((title, url) in entries) {
++                    storage.addItem(folder, url, title.ifBlank { url }, null).getOrThrow()
++                }
++            } catch (error: Exception) {
++                withContext(kotlinx.coroutines.NonCancellable) { storage.deleteNode(folder) }
++                throw error
++            }
++            return entries.size
++        }
++        val links = linkedMapOf<String, String>()
++        fun include(title: String?, url: String?) {
++            if (url != null && (url.startsWith("https://", true) || url.startsWith("http://", true))) {
++                links.putIfAbsent(url, title.orEmpty().filterNot { it.isISOControl() }.take(512))
++                require(links.size <= 2000)
++            }
++        }
++        val queue = ArrayDeque<mozilla.components.concept.storage.BookmarkNode>()
++        storage.getTree(mobile, true).getOrThrow()?.let { queue.add(it) }
++        while (queue.isNotEmpty()) {
++            val node = queue.removeFirst()
++            include(node.title, node.url)
++            node.children?.let { queue.addAll(it) }
++        }
++        core.store.state.tabs.filter { it.contextId == null && !it.content.private }.forEach {
++            include(it.content.title, it.content.url)
++        }
++        val data = ShortcutArchive.encode(links.map { it.value to it.key }, pass)
++        requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(data) }
++        return links.size
++    }
++
+     private suspend fun transfer(app: Context, uri: Uri, pass: CharArray, restore: Boolean): Int {
+         val core = app.components.core
+         val resolver = app.contentResolver
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt
+index 183d5f4..2217abe 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt
+@@ -9,7 +9,7 @@ import javax.crypto.spec.GCMParameterSpec
+ import javax.crypto.spec.PBEKeySpec
+ import javax.crypto.spec.SecretKeySpec
+ 
+-/** Only pinned HTTP(S) shortcuts. This format never serializes browser credentials or cookies. */
++/** Only user-selected HTTP(S) link collections. This format never serializes browser credentials or cookies. */
+ internal object ShortcutArchive {
+     private const val MAGIC = 0x46425301
+     private const val MAX_BYTES = 4 * 1024 * 1024
