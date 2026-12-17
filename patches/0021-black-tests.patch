@@ -1,0 +1,81 @@
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/BlackFourTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/BlackFourTest.kt
+new file mode 100644
+index 0000000..c397b65
+--- /dev/null
++++ b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/settings/BlackFourTest.kt
+@@ -0,0 +1,75 @@
++package org.mozilla.fenix.settings
++
++import java.io.File
++import java.nio.file.Files
++import java.util.UUID
++import org.junit.Assert.*
++import org.junit.Test
++import org.mozilla.fenix.black.ProfileSpace
++
++class BlackFourTest {
++    private val key = "a local test only!".toCharArray()
++    private val phone = ShortcutArchive.Kind.LAUNCHER
++
++    @Test fun rejectsActionsAndCredentials() {
++        for (url in listOf("intent://host", "https://x@example.org/", "https://host:70000/",
++            "file:///cache", "https://example.org/\u202e", "javascript:alert(1)", "about:config", "https:///")) {
++            assertNull(LauncherLinks.entry("title", url))
++        }
++    }
++
++    @Test fun keepFullAddressAndNormalizeTitle() {
++        val link = "https://example.org/فهرست?key=summer%20day#menu"
++        assertEquals("آزمایش" to link, LauncherLinks.entry("آز\nمای\u202eش", link))
++        assertEquals("example.org" to link, LauncherLinks.entry("", link))
++        assertEquals(LauncherLinks.id(link), LauncherLinks.id(link))
++        assertNotEquals(LauncherLinks.id(link), LauncherLinks.id(link + "2"))
++    }
++
++    @Test fun deduplicateOnlyExactUrls() {
++        val items = listOf("b" to "https://example.org/a", "a" to "https://example.org/b", "c" to "https://example.org/a")
++        assertEquals(listOf(items[1], items[0]), LauncherLinks.unique(items))
++    }
++
++    @Test fun authenticatedArchiveKindAndRoundTrip() {
++        val links = List(2000) { "میانبر $it" to "https://example.org/$it?a=b#part" }
++        val data = ShortcutArchive.encode(links, key, phone)
++        assertEquals(links, ShortcutArchive.decode(data.inputStream(), key, phone))
++        assertThrows(Exception::class.java) { ShortcutArchive.decode(data.inputStream(), key) }
++        val old = ShortcutArchive.encode(links, key)
++        assertThrows(Exception::class.java) { ShortcutArchive.decode(old.inputStream(), key, phone) }
++        data[2] = 0x53
++        assertThrows(Exception::class.java) { ShortcutArchive.decode(data.inputStream(), key) }
++    }
++
++    @Test fun scopeBoundaries() {
++        val parent = Files.createTempDirectory("black-tests").toFile()
++        try {
++            val a = ProfileSpace(UUID.randomUUID().toString())
++            val b = ProfileSpace(UUID.randomUUID().toString())
++            for (dir in listOf("files", "cache", "databases", "no_backup")) {
++                val path = a.directory(parent, dir)
++                File(path, "sample").writeText("first")
++                assertFalse(File(b.directory(parent, dir), "sample").exists())
++                assertEquals(path, ProfileSpace(a.id).directory(parent, dir))
++            }
++            for (name in listOf("top_sites", "logins2.sqlite", "test.db")) {
++                val path = a.database(parent, name)
++                assertNotEquals(path, b.database(parent, name))
++                assertEquals(path, a.database(parent, path.absolutePath))
++                assertThrows(Exception::class.java) { b.database(parent, path.absolutePath) }
++            }
++            assertNotEquals(a.preference("black_tools"), b.preference("black_tools"))
++            assertThrows(Exception::class.java) { a.database(parent, "../other.db") }
++            assertThrows(Exception::class.java) { a.directory(parent, "../../other") }
++        } finally {
++            parent.deleteRecursively()
++        }
++    }
++
++    @Test fun refusePathsAndShortIds() {
++        for (id in listOf("", "DEFAULT", "1-2-3-4-5", "../etc", UUID.randomUUID().toString() + "/sub")) {
++            assertThrows(Exception::class.java) { ProfileSpace(id) }
++        }
++    }
++}

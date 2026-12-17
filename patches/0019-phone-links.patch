@@ -1,0 +1,372 @@
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+index c7eef51..9127ab6 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+@@ -34,6 +34,12 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+     private val importLinks = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+         it?.let { uri -> password(uri, true, true) }
+     }
++    private val exportPins = host.registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
++        it?.let { uri -> password(uri, false, launcher = true) }
++    }
++    private val importPins = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
++        it?.let { uri -> password(uri, true, launcher = true) }
++    }
+     private var busy = false
+     private val context get() = host.requireContext()
+     private val prefs get() = context.components.settings.preferences
+@@ -94,6 +100,28 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         }
+         group.addPreference(privacy)
+         BlackTools(host, group).install()
++        option(R.string.black_pin_export) {
++            if (!busy) {
++                val app = context.applicationContext
++                busy = true
++                host.lifecycleScope.launch {
++                    try {
++                        val count = withContext(Dispatchers.IO) { LauncherPins.current(app).size }
++                        if (host.isResumed) {
++                            if (count == 0) message(R.string.black_pin_none) else exportPins.launch("phone-home.fblack")
++                        }
++                    } catch (cancel: CancellationException) {
++                        throw cancel
++                    } catch (_: Exception) {
++                        if (host.isAdded) message(R.string.black_pin_fail)
++                    } finally {
++                        busy = false
++                    }
++                }
++            }
++        }.setSummary(R.string.black_pin_note)
++        option(R.string.black_pin_import) { if (!busy) importPins.launch(arrayOf("*/*")) }
++            .setSummary(R.string.black_pin_restore_note)
+         option(R.string.black_links) { if (!busy) exportLinks.launch("links.fblack") }
+         option(R.string.black_restore_links) { if (!busy) importLinks.launch(arrayOf("*/*")) }
+         option(R.string.black_export) { if (!busy) create.launch("shortcuts.fblack") }
+@@ -138,7 +166,7 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         Toast.makeText(context, id, Toast.LENGTH_LONG).show()
+     }
+ 
+-    private fun password(uri: Uri, restore: Boolean, links: Boolean = false) {
++    private fun password(uri: Uri, restore: Boolean, links: Boolean = false, launcher: Boolean = false) {
+         if (busy || uri.scheme != "content") return
+         val field = EditText(context).apply {
+             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+@@ -148,12 +176,19 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         }
+         val dialog = MaterialAlertDialogBuilder(context)
+             .setTitle(when {
++                launcher && restore -> R.string.black_pin_import
++                launcher -> R.string.black_pin_export
+                 links && restore -> R.string.black_restore_links
+                 links -> R.string.black_links
+                 restore -> R.string.black_import
+                 else -> R.string.black_export
+             })
+-            .setMessage(if (links) R.string.black_links_note else R.string.black_pass_note).setView(field)
++            .setMessage(when {
++                launcher && restore -> R.string.black_pin_restore_note
++                launcher -> R.string.black_pin_note
++                links -> R.string.black_links_note
++                else -> R.string.black_pass_note
++            }).setView(field)
+             .setNegativeButton(android.R.string.cancel, null)
+             .setPositiveButton(android.R.string.ok, null).show()
+         dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+@@ -169,6 +204,10 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             busy = true
+             host.lifecycleScope.launch {
+                 try {
++                    if (launcher) {
++                        phoneLinks(app, uri, pass, restore)
++                        return@launch
++                    }
+                     val n = withContext(Dispatchers.IO) {
+                         if (links) transferLinks(app, uri, pass, restore) else transfer(app, uri, pass, restore)
+                     }
+@@ -179,7 +218,11 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+                 } catch (cancel: CancellationException) {
+                     throw cancel
+                 } catch (_: Exception) {
+-                    if (host.isAdded) message(if (links) R.string.black_links_fail else R.string.black_failed)
++                    if (host.isAdded) message(when {
++                        launcher -> R.string.black_pin_fail
++                        links -> R.string.black_links_fail
++                        else -> R.string.black_failed
++                    })
+                 } finally {
+                     pass.fill(0.toChar())
+                     busy = false
+@@ -188,6 +231,29 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         }
+     }
+ 
++    private suspend fun phoneLinks(app: Context, uri: Uri, pass: CharArray, restore: Boolean) {
++        val resolver = app.contentResolver
++        val kind = ShortcutArchive.Kind.LAUNCHER
++        val (entries, existing) = withContext(Dispatchers.IO) {
++            val current = LauncherPins.current(app)
++            if (restore) {
++                val links = requireNotNull(resolver.openInputStream(uri)).use { ShortcutArchive.decode(it, pass, kind) }
++                val safe = links.map { (title, url) -> requireNotNull(LauncherLinks.entry(title, url)) }
++                LauncherLinks.unique(safe) to current.map { it.second }.toSet()
++            } else {
++                val data = ShortcutArchive.encode(current, pass, kind)
++                requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(data) }
++                current to emptySet<String>()
++            }
++        }
++        if (!host.isAdded) return
++        if (restore) {
++            LauncherPins.show(host, entries, existing)
++        } else {
++            Toast.makeText(app, app.getString(R.string.black_pin_saved, entries.size), Toast.LENGTH_LONG).show()
++        }
++    }
++
+     private suspend fun transferLinks(app: Context, uri: Uri, pass: CharArray, restore: Boolean): Int {
+         val resolver = app.contentResolver
+         val core = app.components.core
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/LauncherLinks.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/LauncherLinks.kt
+new file mode 100644
+index 0000000..3c0e213
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/LauncherLinks.kt
+@@ -0,0 +1,25 @@
++package org.mozilla.fenix.settings
++
++import java.net.URI
++import java.util.UUID
++
++/** Only web links are portable. System intents, components and extras never enter the archive. */
++internal object LauncherLinks {
++    fun entry(label: String?, raw: String?): Pair<String, String>? {
++        val url = raw?.takeIf { it.length in 1..8192 } ?: return null
++        if (url.any { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }) return null
++        val uri = runCatching { URI(url) }.getOrNull() ?: return null
++        if (uri.scheme?.lowercase() !in setOf("http", "https") ||
++            uri.host.isNullOrEmpty() || uri.rawUserInfo != null || uri.port !in -1..65535
++        ) return null
++        val title = label.orEmpty().filterNot {
++            it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069'
++        }.trim().take(512).ifEmpty { uri.host }
++        return title to url
++    }
++
++    fun unique(links: List<Pair<String, String>>): List<Pair<String, String>> =
++        links.distinctBy { it.second }.sortedBy { it.first.lowercase() }
++
++    fun id(url: String): String = "black-link-" + UUID.nameUUIDFromBytes(url.toByteArray(Charsets.UTF_8))
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/LauncherPins.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/LauncherPins.kt
+new file mode 100644
+index 0000000..6776ef1
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/LauncherPins.kt
+@@ -0,0 +1,87 @@
++package org.mozilla.fenix.settings
++
++import android.content.Context
++import android.content.Intent
++import android.content.pm.ShortcutInfo
++import android.content.pm.ShortcutManager
++import android.graphics.drawable.Icon
++import android.net.Uri
++import android.view.WindowManager
++import android.widget.ArrayAdapter
++import android.widget.Toast
++import androidx.lifecycle.lifecycleScope
++import androidx.preference.PreferenceFragmentCompat
++import com.google.android.material.dialog.MaterialAlertDialogBuilder
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++import mozilla.components.feature.pwa.SHORTCUT_CATEGORY
++import org.mozilla.fenix.R
++
++internal object LauncherPins {
++    fun current(context: Context): List<Pair<String, String>> {
++        val manager = requireNotNull(context.getSystemService(ShortcutManager::class.java))
++        val items = manager.pinnedShortcuts.mapNotNull { pin ->
++            if (!pin.isEnabled || pin.`package` != context.packageName) return@mapNotNull null
++            val intent = pin.intent
++            val url = when {
++                intent?.action == Intent.ACTION_VIEW && intent.hasCategory(SHORTCUT_CATEGORY) -> intent.dataString
++                pin.id.startsWith("https://") || pin.id.startsWith("http://") -> pin.id
++                else -> null
++            }
++            LauncherLinks.entry(pin.shortLabel?.toString(), url)
++        }
++        return LauncherLinks.unique(items)
++    }
++
++    fun show(host: PreferenceFragmentCompat, links: List<Pair<String, String>>, pinned: Set<String>) {
++        val context = host.requireContext()
++        val manager = requireNotNull(context.getSystemService(ShortcutManager::class.java))
++        val labels = links.map { (title, url) ->
++            val prefix = if (url in pinned) "✓ " else ""
++            prefix + title.take(80) + "\n\u2066" + url.take(160) + "\u2069"
++        }
++        val adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1, labels)
++        val chooser = MaterialAlertDialogBuilder(context)
++            .setTitle(context.getString(R.string.black_pin_count, links.size))
++            .setAdapter(adapter, null)
++            .setNegativeButton(android.R.string.cancel, null)
++            .show()
++        chooser.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
++        chooser.listView.setOnItemClickListener { _, _, index, _ ->
++            val (title, url) = links[index]
++            val prompt = MaterialAlertDialogBuilder(context)
++                .setTitle(title.take(100))
++                .setMessage("\u2066$url\u2069")
++                .setNegativeButton(android.R.string.cancel, null)
++                .setPositiveButton(R.string.black_pin_again) { _, _ ->
++                    host.lifecycleScope.launch {
++                        val outcome = withContext(Dispatchers.IO) {
++                            runCatching {
++                                when {
++                                    current(context).any { it.second == url } -> R.string.black_pin_exists
++                                    !manager.isRequestPinShortcutSupported -> R.string.black_pin_unavailable
++                                    else -> {
++                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url).normalizeScheme())
++                                            .setPackage(context.packageName).addCategory(SHORTCUT_CATEGORY)
++                                        val info = ShortcutInfo.Builder(context, LauncherLinks.id(url))
++                                            .setShortLabel(title.take(80))
++                                            .setIcon(Icon.createWithResource(context, R.mipmap.black_launcher))
++                                            .setIntent(intent)
++                                            .build()
++                                        if (manager.requestPinShortcut(info, null)) {
++                                            R.string.black_pin_confirm
++                                        } else {
++                                            R.string.black_pin_unavailable
++                                        }
++                                    }
++                                }
++                            }.getOrDefault(R.string.black_pin_unavailable)
++                        }
++                        if (host.isAdded) Toast.makeText(context, outcome, Toast.LENGTH_LONG).show()
++                    }
++                }.show()
++            prompt.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
++        }
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt
+index 2217abe..4474b88 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt
+@@ -11,7 +11,10 @@ import javax.crypto.spec.SecretKeySpec
+ 
+ /** Only user-selected HTTP(S) link collections. This format never serializes browser credentials or cookies. */
+ internal object ShortcutArchive {
+-    private const val MAGIC = 0x46425301
++    enum class Kind(val magic: Int) {
++        LINKS(0x46425301),
++        LAUNCHER(0x46424C01),
++    }
+     private const val MAX_BYTES = 4 * 1024 * 1024
+     private const val LIMIT = 2000
+ 
+@@ -23,7 +26,7 @@ internal object ShortcutArchive {
+         require(!uri.host.isNullOrEmpty() && uri.rawUserInfo == null)
+     }
+ 
+-    private fun crypt(mode: Int, data: ByteArray, password: CharArray, salt: ByteArray, iv: ByteArray): ByteArray {
++    private fun crypt(mode: Int, data: ByteArray, password: CharArray, salt: ByteArray, iv: ByteArray, kind: Kind): ByteArray {
+         require(password.size in 10..256)
+         val spec = PBEKeySpec(password, salt, 600000, 256)
+         val key = try {
+@@ -34,14 +37,14 @@ internal object ShortcutArchive {
+         try {
+             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+             cipher.init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+-            cipher.updateAAD(byteArrayOf(0x46, 0x42, 0x53, 1))
++            cipher.updateAAD(java.nio.ByteBuffer.allocate(4).putInt(kind.magic).array())
+             return cipher.doFinal(data)
+         } finally {
+             key.fill(0)
+         }
+     }
+ 
+-    fun encode(items: List<Pair<String, String>>, password: CharArray): ByteArray {
++    fun encode(items: List<Pair<String, String>>, password: CharArray, kind: Kind = Kind.LINKS): ByteArray {
+         require(items.size in 1..LIMIT)
+         val buffer = ByteArrayOutputStream()
+         DataOutputStream(buffer).use { out ->
+@@ -56,10 +59,10 @@ internal object ShortcutArchive {
+         val random = SecureRandom()
+         val salt = ByteArray(16).also(random::nextBytes)
+         val iv = ByteArray(12).also(random::nextBytes)
+-        val payload = crypt(Cipher.ENCRYPT_MODE, buffer.toByteArray(), password, salt, iv)
++        val payload = crypt(Cipher.ENCRYPT_MODE, buffer.toByteArray(), password, salt, iv, kind)
+         val file = ByteArrayOutputStream()
+         DataOutputStream(file).use {
+-            it.writeInt(MAGIC)
++            it.writeInt(kind.magic)
+             it.write(salt)
+             it.write(iv)
+             it.write(payload)
+@@ -67,9 +70,9 @@ internal object ShortcutArchive {
+         return file.toByteArray()
+     }
+ 
+-    fun decode(stream: InputStream, password: CharArray): List<Pair<String, String>> {
++    fun decode(stream: InputStream, password: CharArray, kind: Kind = Kind.LINKS): List<Pair<String, String>> {
+         val input = DataInputStream(stream)
+-        require(input.readInt() == MAGIC)
++        require(input.readInt() == kind.magic)
+         val salt = ByteArray(16).also { input.readFully(it) }
+         val iv = ByteArray(12).also { input.readFully(it) }
+         val body = ByteArrayOutputStream()
+@@ -80,7 +83,7 @@ internal object ShortcutArchive {
+             require(n > 0 && body.size() + n <= MAX_BYTES - 32)
+             body.write(chunk, 0, n)
+         }
+-        val raw = crypt(Cipher.DECRYPT_MODE, body.toByteArray(), password, salt, iv)
++        val raw = crypt(Cipher.DECRYPT_MODE, body.toByteArray(), password, salt, iv, kind)
+         return DataInputStream(raw.inputStream()).use {
+             val count = it.readInt()
+             require(count in 1..LIMIT)
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index f960a82..c337fcb 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -45,4 +45,16 @@
+     <string name="black_links_fail">رمز، فایل و لینک‌ها را بررسی کنید. حداکثر ۲۰۰۰ لینک وب در هر فایل.</string>
+     <string name="black_list">نمایش فهرستی میانبرهای صفحهٔ اصلی</string>
+     <string name="black_list_note">عنوان و دامنه را بدون تصویر نشان می‌دهد. برای گزینه‌ها، انگشت را روی ردیف نگه دارید.</string>
++    <string name="black_pin_export">پشتیبان میانبرهای صفحهٔ اصلی گوشی</string>
++    <string name="black_pin_import">بازیابی میانبرهای صفحهٔ اصلی گوشی</string>
++    <string name="black_pin_note">عنوان و آدرس‌های وب سنجاق‌شده با همین نصب ذخیره می‌شوند. رمز حداقل ۱۰ نویسه باشد. آدرس‌ها ممکن است اطلاعات حساس داشته باشند.</string>
++    <string name="black_pin_restore_note">رمز فایل را وارد کنید. هر آدرس را انتخاب و در اندروید تأیید کنید. تیک یعنی آدرس هنگام باز کردن فهرست روی گوشی وجود داشت. برنامه‌های وب به‌صورت لینک برمی‌گردند.</string>
++    <string name="black_pin_count">میانبرهای گوشی (%1$d)</string>
++    <string name="black_pin_again">افزودن به صفحهٔ گوشی</string>
++    <string name="black_pin_exists">این آدرس از قبل روی صفحهٔ گوشی است.</string>
++    <string name="black_pin_unavailable">لانچر نتوانست این میانبر را اضافه کند.</string>
++    <string name="black_pin_confirm">افزودن میانبر را در اندروید تأیید کنید.</string>
++    <string name="black_pin_none">میانبر وبی برای این نصب روی صفحهٔ گوشی پیدا نشد.</string>
++    <string name="black_pin_fail">فایل پشتیبان میانبرهای گوشی و رمز را بررسی کنید.</string>
++    <string name="black_pin_saved">میانبرهای گوشی ذخیره شد: %1$d</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index c30d28c..28924d8 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -45,4 +45,16 @@
+     <string name="black_links_fail">Check your password, file and links. Up to 2000 web links per archive.</string>
+     <string name="black_list">Show homepage shortcuts as a list</string>
+     <string name="black_list_note">Show titles and domains without images. Press and hold for options.</string>
++    <string name="black_pin_export">Back up phone home screen links</string>
++    <string name="black_pin_import">Restore phone home screen links</string>
++    <string name="black_pin_note">Save the titles and web addresses pinned by this installation. Use at least 10 characters. Addresses may contain sensitive information.</string>
++    <string name="black_pin_restore_note">Enter the backup password. Choose each link and confirm in Android. A check means the address was already pinned when the list opened. Web apps return as links.</string>
++    <string name="black_pin_count">Phone shortcuts (%1$d)</string>
++    <string name="black_pin_again">Add to home screen</string>
++    <string name="black_pin_exists">This link is already pinned.</string>
++    <string name="black_pin_unavailable">The launcher could not add this shortcut.</string>
++    <string name="black_pin_confirm">Confirm the shortcut in Android.</string>
++    <string name="black_pin_none">No pinned website links were found for this installation.</string>
++    <string name="black_pin_fail">Check the launcher backup file and password.</string>
++    <string name="black_pin_saved">Phone shortcuts saved: %1$d</string>
+ </resources>

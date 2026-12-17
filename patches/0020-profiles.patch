@@ -1,0 +1,320 @@
+diff --git a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
+index 41ac3dc..3ae8c36 100644
+--- a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
++++ b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
+@@ -512,7 +512,7 @@ abstract class AbstractFetchDownloadService : Service() {
+         ioScope.cancel()
+     }
+ 
+-    private val blackPrefs by lazy { context.getSharedPreferences("black_tools", 0) }
++    private val blackPrefs by lazy { context.applicationContext.getSharedPreferences("black_tools", 0) }
+     private val slots by lazy {
+         kotlinx.coroutines.sync.Semaphore(blackPrefs.getInt("parallel", 2).coerceIn(1, 4))
+     }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt
+index 33cc2c8..c1f4ab5 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt
+@@ -208,7 +208,7 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
+         // Sets the locale information. Other threads do not have locale aware needs
+         if (base.isMainProcess()) {
+             val localeAwareContext = LocaleManager.onAttachBaseContext(base)
+-            super.attachBaseContext(localeAwareContext)
++            super.attachBaseContext(org.mozilla.fenix.black.BlackProfiles.attach(localeAwareContext))
+         } else {
+             super.attachBaseContext(base)
+         }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/BlackProfiles.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/BlackProfiles.kt
+new file mode 100644
+index 0000000..96095fa
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/BlackProfiles.kt
+@@ -0,0 +1,122 @@
++package org.mozilla.fenix.black
++
++import android.content.Context
++import android.content.Intent
++import android.content.SharedPreferences
++import android.text.InputFilter
++import android.widget.EditText
++import android.widget.Toast
++import androidx.lifecycle.lifecycleScope
++import androidx.preference.PreferenceFragmentCompat
++import com.google.android.material.dialog.MaterialAlertDialogBuilder
++import java.util.UUID
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++import mozilla.components.browser.state.state.content.DownloadState
++import org.mozilla.fenix.R
++import org.mozilla.fenix.ext.components
++
++internal object BlackProfiles {
++    private const val MAIN = "main"
++    private const val SELECTED = "selected"
++    private const val PREFIX = "name."
++    private lateinit var catalog: SharedPreferences
++    private var active = MAIN
++    private var switching = false
++
++    fun attach(base: Context): Context {
++        catalog = base.getSharedPreferences("black_profile_catalog", Context.MODE_PRIVATE)
++        val id = catalog.getString(SELECTED, MAIN) ?: MAIN
++        if (id == MAIN) return base
++        check(catalog.contains(PREFIX + id))
++        val space = ProfileSpace(id)
++        active = id
++        return ProfileContext(base, space)
++    }
++
++    private fun entries(context: Context): List<Pair<String, String>> =
++        listOf(MAIN to context.getString(R.string.black_main_profile)) +
++            catalog.all.filterKeys { it.startsWith(PREFIX) }
++                .map { it.key.removePrefix(PREFIX) to it.value.toString() }.sortedBy { it.second }
++
++    fun label(context: Context): String = catalog.getString(PREFIX + active, null)
++        ?: context.getString(R.string.black_main_profile)
++
++    fun show(host: PreferenceFragmentCompat) {
++        if (switching) return
++        val context = host.requireContext()
++        val profiles = entries(context)
++        val labels = profiles.map { (id, name) -> if (id == active) "✓  $name" else name } +
++            context.getString(R.string.black_new_profile)
++        MaterialAlertDialogBuilder(context).setTitle(R.string.black_profiles)
++            .setItems(labels.toTypedArray()) { _, index ->
++                if (index == profiles.size) {
++                    edit(host, UUID.randomUUID().toString(), "")
++                } else {
++                    val (id, name) = profiles[index]
++                    val info = MaterialAlertDialogBuilder(context).setTitle(name)
++                        .setMessage(R.string.black_profile_notice)
++                        .setNegativeButton(android.R.string.cancel, null)
++                    if (id != MAIN) info.setNeutralButton(R.string.black_rename) { _, _ -> edit(host, id, name) }
++                    if (id != active) info.setPositiveButton(R.string.black_switch) { _, _ -> switch(host, id) }
++                    info.show()
++                }
++            }.show()
++    }
++
++    private fun edit(host: PreferenceFragmentCompat, id: String, oldName: String) {
++        val context = host.requireContext()
++        val input = EditText(context).apply {
++            isSingleLine = true
++            filters = arrayOf(InputFilter.LengthFilter(40))
++            setText(oldName)
++        }
++        MaterialAlertDialogBuilder(context).setTitle(R.string.black_profile_name).setView(input)
++            .setNegativeButton(android.R.string.cancel, null)
++            .setPositiveButton(android.R.string.ok) { _, _ ->
++                val name = input.text.toString().trim()
++                if (name.isEmpty() || entries(context).any { it.first != id && it.second.equals(name, true) }) {
++                    Toast.makeText(context, R.string.black_bad_name, Toast.LENGTH_LONG).show()
++                } else {
++                    catalog.edit().putString(PREFIX + id, name).apply()
++                    show(host)
++                }
++            }.show()
++    }
++
++    private fun switch(host: PreferenceFragmentCompat, id: String) {
++        val context = host.requireContext().applicationContext
++        val core = context.components.core
++        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.component ?: return
++        fun blocked() = !core.store.state.restoreComplete || core.store.state.downloads.values.any {
++            it.status == DownloadState.Status.DOWNLOADING || it.status == DownloadState.Status.INITIATED
++        }
++        if (switching || blocked()) {
++            Toast.makeText(context, R.string.black_profile_busy, Toast.LENGTH_LONG).show()
++            return
++        }
++        switching = true
++        host.lifecycleScope.launch {
++            try {
++                val state = core.store.state
++                val saved = withContext(Dispatchers.IO) { core.sessionStorage.save(state) }
++                if (!saved || blocked() || !host.isResumed) {
++                    Toast.makeText(context, R.string.black_profile_busy, Toast.LENGTH_LONG).show()
++                    return@launch
++                }
++                if (id != MAIN) check(catalog.contains(PREFIX + id))
++                check(catalog.edit().putString(SELECTED, id).commit())
++                context.startActivity(Intent.makeRestartActivityTask(launch))
++                android.os.Process.killProcess(android.os.Process.myPid())
++            } catch (cancel: kotlinx.coroutines.CancellationException) {
++                throw cancel
++            } catch (_: Exception) {
++                catalog.edit().putString(SELECTED, active).commit()
++                Toast.makeText(context, R.string.black_profile_busy, Toast.LENGTH_LONG).show()
++            } finally {
++                switching = false
++            }
++        }
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/ProfileContext.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/ProfileContext.kt
+new file mode 100644
+index 0000000..cb2e486
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/ProfileContext.kt
+@@ -0,0 +1,43 @@
++package org.mozilla.fenix.black
++
++import android.content.Context
++import android.content.ContextWrapper
++import android.content.SharedPreferences
++import android.database.DatabaseErrorHandler
++import android.database.sqlite.SQLiteDatabase
++import java.io.File
++
++internal class ProfileContext(base: Context, private val scope: ProfileSpace) : ContextWrapper(base) {
++    private val root = base.noBackupFilesDir
++    private val files by lazy { scope.directory(root, "files") }
++    private val cache by lazy { scope.directory(baseContext.cacheDir, "cache") }
++    private val unbacked by lazy { scope.directory(root, "no_backup") }
++
++    override fun getFilesDir(): File = files
++    override fun getCacheDir(): File = cache
++    override fun getNoBackupFilesDir(): File = unbacked
++    override fun getDatabasePath(name: String): File {
++        if (File(name).isAbsolute) {
++            val path = File(name)
++            if (path.parentFile == unbacked || path.parentFile == files) return path
++        }
++        return scope.database(root, name)
++    }
++
++    override fun openOrCreateDatabase(
++        name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?,
++    ): SQLiteDatabase = super.openOrCreateDatabase(getDatabasePath(name).absolutePath, mode, factory)
++
++    override fun openOrCreateDatabase(
++        name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?,
++    ): SQLiteDatabase = super.openOrCreateDatabase(getDatabasePath(name).absolutePath, mode, factory, errorHandler)
++
++    override fun deleteDatabase(name: String): Boolean = SQLiteDatabase.deleteDatabase(getDatabasePath(name))
++
++    override fun databaseList(): Array<String> = scope.directory(root, "databases").list() ?: emptyArray()
++
++    override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
++        super.getSharedPreferences(scope.preference(name ?: "null"), mode)
++
++    override fun deleteSharedPreferences(name: String): Boolean = super.deleteSharedPreferences(scope.preference(name))
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/ProfileSpace.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/ProfileSpace.kt
+new file mode 100644
+index 0000000..63e828d
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/ProfileSpace.kt
+@@ -0,0 +1,28 @@
++package org.mozilla.fenix.black
++
++import java.io.File
++import java.util.UUID
++
++/** Scope is fixed for the lifetime of a process. Display names never enter a filesystem path. */
++internal class ProfileSpace(val id: String) {
++    init {
++        require(id.length == 36 && UUID.fromString(id).toString() == id)
++    }
++
++    fun directory(parent: File, leaf: String): File {
++        require(leaf in setOf("files", "cache", "databases", "no_backup"))
++        val dir = File(File(File(parent, "black_profiles"), id), leaf)
++        check(dir.isDirectory || dir.mkdirs() || dir.isDirectory)
++        return dir
++    }
++
++    fun preference(name: String): String = "black.$id.$name"
++
++    fun database(parent: File, name: String): File {
++        val root = directory(parent, "databases")
++        val file = File(name)
++        require(name.isNotEmpty() && name != "." && name != "..")
++        require(name == file.name || file.parentFile == root)
++        return File(root, file.name)
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
+index 11825fa..55adcd1 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
+@@ -180,7 +180,7 @@ fun TopSites(
+                 .testTag(TopSitesTestTag.TOP_SITES)
+                 .padding(horizontal = horizontalMargin)
+     ) {
+-        val prefs = LocalContext.current.getSharedPreferences("black_tools", 0)
++        val prefs = LocalContext.current.applicationContext.getSharedPreferences("black_tools", 0)
+         var listMode by remember(prefs) { mutableStateOf(prefs.getBoolean("list", false)) }
+         DisposableEffect(prefs) {
+             val listener = SharedPreferences.OnSharedPreferenceChangeListener { store, key ->
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
+index e300833..6c43039 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
+@@ -16,7 +16,7 @@ import org.mozilla.fenix.ext.components
+ 
+ internal class BlackTools(private val host: PreferenceFragmentCompat, private val group: PreferenceCategory) {
+     private val context get() = host.requireContext()
+-    private val prefs = context.getSharedPreferences("black_tools", 0)
++    private val prefs = context.applicationContext.getSharedPreferences("black_tools", 0)
+     private val core get() = context.components.core
+     private val tabs get() = context.components.useCases.tabsUseCases
+     private fun dialog(title: Int) = MaterialAlertDialogBuilder(context).setTitle(title)
+@@ -57,6 +57,9 @@ internal class BlackTools(private val host: PreferenceFragmentCompat, private va
+     }
+ 
+     fun install() {
++        row(R.string.black_profiles, org.mozilla.fenix.black.BlackProfiles.label(context)) {
++            org.mozilla.fenix.black.BlackProfiles.show(host)
++        }
+         row(R.string.black_spaces, context.getString(R.string.black_spaces_note)) { spaces() }
+         val system = context.getString(R.string.black_default)
+         row(R.string.black_timezone, prefs.getString("zone", null) ?: system) { entry ->
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
+index ea0cbd0..7681527 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
+@@ -70,7 +70,7 @@ class HomeSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
+ 
+     private fun setupPreferences() {
+         findPreference<SwitchPreferenceCompat>("black_home_list")?.apply {
+-            val prefs = requireContext().getSharedPreferences("black_tools", 0)
++            val prefs = requireContext().applicationContext.getSharedPreferences("black_tools", 0)
+             isChecked = prefs.getBoolean("list", false)
+             setOnPreferenceChangeListener { _, value ->
+                 prefs.edit().putBoolean("list", value as Boolean).apply()
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index c337fcb..b7bc1e0 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -57,4 +57,12 @@
+     <string name="black_pin_none">میانبر وبی برای این نصب روی صفحهٔ گوشی پیدا نشد.</string>
+     <string name="black_pin_fail">فایل پشتیبان میانبرهای گوشی و رمز را بررسی کنید.</string>
+     <string name="black_pin_saved">میانبرهای گوشی ذخیره شد: %1$d</string>
++    <string name="black_profiles">پروفایل‌های مرورگر (آزمایشی)</string>
++    <string name="black_main_profile">پروفایل اصلی</string>
++    <string name="black_new_profile">＋ ساخت پروفایل</string>
++    <string name="black_profile_name">نام پروفایل</string>
++    <string name="black_rename">تغییر نام</string>
++    <string name="black_switch">ذخیرهٔ تب‌ها و راه‌اندازی مجدد</string>
++    <string name="black_profile_notice">با تعویض پروفایل، مرورگر دوباره اجرا و تب‌های خصوصی بسته می‌شوند. ممکن است فرم‌های ذخیره‌نشده از دست بروند. فقط با اطلاعات آزمایشی تست کنید. مجوزهای اندروید، میانبرهای گوشی و فایل‌های دانلودشده مشترک‌اند. در تست از همگام‌سازی استفاده نکنید.</string>
++    <string name="black_profile_busy">تعویض انجام نشد. صبر کنید تب‌ها بازیابی شوند و دانلودهای در حال اجرا را متوقف کنید، سپس دوباره تلاش کنید.</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index 28924d8..a8b738b 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -57,4 +57,12 @@
+     <string name="black_pin_none">No pinned website links were found for this installation.</string>
+     <string name="black_pin_fail">Check the launcher backup file and password.</string>
+     <string name="black_pin_saved">Phone shortcuts saved: %1$d</string>
++    <string name="black_profiles">Browser profiles (experimental)</string>
++    <string name="black_main_profile">Original profile</string>
++    <string name="black_new_profile">＋ Create profile</string>
++    <string name="black_profile_name">Profile name</string>
++    <string name="black_rename">Rename</string>
++    <string name="black_switch">Save tabs and restart</string>
++    <string name="black_profile_notice">This restarts Firefox Black. Private tabs will close and unsaved forms may be lost. Use test data only. Profiles share the Android app, permissions, launcher links and downloaded files. Avoid Sync while testing.</string>
++    <string name="black_profile_busy">Could not switch safely. Wait for tabs to load and pause active downloads, then retry.</string>
+ </resources>

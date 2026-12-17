@@ -1,0 +1,307 @@
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt
+index 728ba6e..170f5c6 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt
+@@ -858,6 +858,7 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
+     @CallSuper
+     override fun onResume() {
+         super.onResume()
++        org.mozilla.fenix.black.BlackProfiles.onReady()
+ 
+         // Diagnostic breadcrumb for "Display already aquired" crash:
+         // https://github.com/mozilla-mobile/android-components/issues/7960
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/BlackProfiles.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/BlackProfiles.kt
+index 96095fa..df16992 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/BlackProfiles.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/BlackProfiles.kt
+@@ -20,6 +20,7 @@ import org.mozilla.fenix.ext.components
+ internal object BlackProfiles {
+     private const val MAIN = "main"
+     private const val SELECTED = "selected"
++    private const val TRIAL = "first_start"
+     private const val PREFIX = "name."
+     private lateinit var catalog: SharedPreferences
+     private var active = MAIN
+@@ -28,11 +29,24 @@ internal object BlackProfiles {
+     fun attach(base: Context): Context {
+         catalog = base.getSharedPreferences("black_profile_catalog", Context.MODE_PRIVATE)
+         val id = catalog.getString(SELECTED, MAIN) ?: MAIN
++        active = MAIN
+         if (id == MAIN) return base
+-        check(catalog.contains(PREFIX + id))
+-        val space = ProfileSpace(id)
++        val scope = runCatching { ProfileSpace(id) }.getOrNull()
++        if (scope == null || !catalog.contains(PREFIX + id) || catalog.getString(TRIAL, null) == id) {
++            catalog.edit().remove(TRIAL).remove(SELECTED).commit()
++            return base
++        }
++        if (!catalog.getBoolean("ready.$id", false)) {
++            if (!catalog.edit().putString(TRIAL, id).commit()) return base
++        }
+         active = id
+-        return ProfileContext(base, space)
++        return ProfileContext(base, scope)
++    }
++
++    fun onReady() {
++        if (::catalog.isInitialized && active != MAIN && catalog.getString(TRIAL, null) == active) {
++            catalog.edit().remove(TRIAL).putBoolean("ready.$active", true).apply()
++        }
+     }
+ 
+     private fun entries(context: Context): List<Pair<String, String>> =
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/ProfileSpace.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/ProfileSpace.kt
+index 63e828d..18ceda3 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/ProfileSpace.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/ProfileSpace.kt
+@@ -21,7 +21,7 @@ internal class ProfileSpace(val id: String) {
+     fun database(parent: File, name: String): File {
+         val root = directory(parent, "databases")
+         val file = File(name)
+-        require(name.isNotEmpty() && name != "." && name != "..")
++        require(file.name.isNotEmpty() && file.name != "." && file.name != "..")
+         require(name == file.name || file.parentFile == root)
+         return File(root, file.name)
+     }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
+index 55adcd1..b6ac83c 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
+@@ -237,12 +237,7 @@ fun TopSites(
+                                 fontSize = 13.sp,
+                             )
+                         }
+-                        ContextualMenu(
+-                            modifier = Modifier.testTag(TopSitesTestTag.TOP_SITE_CONTEXTUAL_MENU),
+-                            menuItems = menu,
+-                            showMenu = expanded,
+-                            onDismissRequest = { expanded = false },
+-                        )
++                        ShortcutActions(menu, expanded) { expanded = false }
+                     }
+                     LaunchedEffect(site) {
+                         onTopSitesItemBound()
+@@ -297,6 +292,17 @@ fun TopSites(
+     }
+ }
+ 
++@Composable
++@Suppress("Deprecation")
++private fun ShortcutActions(items: List<MenuItem>, expanded: Boolean, dismiss: () -> Unit) {
++    ContextualMenu(
++        modifier = Modifier.testTag(TopSitesTestTag.TOP_SITE_CONTEXTUAL_MENU),
++        menuItems = items,
++        showMenu = expanded,
++        onDismissRequest = dismiss,
++    )
++}
++
+ @Composable
+ private fun TopSitesExpandToggle(
+     isExpanded: Boolean,
+@@ -477,12 +483,7 @@ fun TopSiteItem(
+             )
+         }
+ 
+-        ContextualMenu(
+-            modifier = Modifier.testTag(TopSitesTestTag.TOP_SITE_CONTEXTUAL_MENU),
+-            menuItems = menuItems,
+-            showMenu = menuExpanded,
+-            onDismissRequest = { menuExpanded = false },
+-        )
++        ShortcutActions(menuItems, menuExpanded) { menuExpanded = false }
+ 
+         if (topSite is TopSite.Provided) {
+             LaunchedEffect(topSite) {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/CustomizationFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/CustomizationFragment.kt
+index 28438f9..7c06770 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/CustomizationFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/CustomizationFragment.kt
+@@ -6,11 +6,8 @@ package org.mozilla.fenix.settings
+ 
+ import android.content.Context
+ import android.content.res.Configuration
+-import android.os.Build
+-import android.os.Build.VERSION.SDK_INT
+ import android.os.Bundle
+ import android.view.View
+-import androidx.appcompat.app.AppCompatDelegate
+ import androidx.lifecycle.Lifecycle
+ import androidx.lifecycle.lifecycleScope
+ import androidx.lifecycle.repeatOnLifecycle
+@@ -23,7 +20,6 @@ import kotlinx.coroutines.flow.combine
+ import kotlinx.coroutines.flow.distinctUntilChanged
+ import kotlinx.coroutines.launch
+ import org.mozilla.fenix.FeatureFlags
+-import org.mozilla.fenix.GleanMetrics.AppTheme
+ import org.mozilla.fenix.GleanMetrics.CustomizationSettings
+ import org.mozilla.fenix.GleanMetrics.CustomizeMenu
+ import org.mozilla.fenix.GleanMetrics.PullToRefreshInBrowser
+@@ -47,16 +43,10 @@ import org.mozilla.fenix.utils.view.addToRadioGroup
+ /** Lets the user customize the UI. */
+ @Suppress("TooManyFunctions")
+ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment {
+-    private lateinit var radioLightTheme: RadioButtonPreference
+-    private lateinit var radioDarkTheme: RadioButtonPreference
+-    private lateinit var radioDarkestTheme: RadioButtonPreference
+-    private lateinit var radioAutoBatteryTheme: RadioButtonPreference
+-    private lateinit var radioFollowDeviceTheme: RadioButtonPreference
+     private lateinit var radioHomepageSearchMiddle: RadioButtonPreference
+     private lateinit var radioHomepageSearchTop: RadioButtonPreference
+     private val args by navArgs<CustomizationFragmentArgs>()
+ 
+-    private var isOledThemeApplied = false
+ 
+     // Cached reactive feature state used when (re)building preferences.
+     private var dynamicFeaturesStatus =
+@@ -68,7 +58,6 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
+     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+         setPreferencesFromResource(R.xml.customization_preferences, rootKey)
+ 
+-        isOledThemeApplied = requireComponents.settings.shouldUseOledTheme
+ 
+         setupPreferences(dynamicFeaturesStatus)
+     }
+@@ -108,12 +97,6 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
+     private fun setupPreferences(status: DynamicFeaturesStatus) {
+         dynamicFeaturesStatus = status
+ 
+-        bindFollowDeviceTheme()
+-        bindDarkTheme()
+-        bindDarkestTheme()
+-        bindLightTheme()
+-        bindAutoBatteryTheme()
+-        setupRadioGroups()
+         bindHomepageSearchPosition()
+         setupToolbarCategory()
+         updateHomepageSearchPositionVisibility()
+@@ -214,74 +197,6 @@ class CustomizationFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFrag
+             }
+         }
+ 
+-    private fun setupRadioGroups() {
+-        addToRadioGroup(
+-            radioLightTheme,
+-            radioDarkTheme,
+-            radioDarkestTheme,
+-            if (SDK_INT >= Build.VERSION_CODES.P) {
+-                radioFollowDeviceTheme
+-            } else {
+-                radioAutoBatteryTheme
+-            },
+-        )
+-    }
+-
+-    private fun bindLightTheme() {
+-        radioLightTheme = requirePreference(R.string.pref_key_light_theme)
+-        radioLightTheme.onClickListener {
+-            setNewTheme(AppCompatDelegate.MODE_NIGHT_NO)
+-        }
+-    }
+-
+-    private fun bindAutoBatteryTheme() {
+-        radioAutoBatteryTheme = requirePreference(R.string.pref_key_auto_battery_theme)
+-        radioAutoBatteryTheme.onClickListener {
+-            setNewTheme(AppCompatDelegate.MODE_NIGHT_AUTO_BATTERY)
+-        }
+-    }
+-
+-    private fun bindDarkTheme() {
+-        radioDarkTheme = requirePreference(R.string.pref_key_dark_theme)
+-        radioDarkTheme.onClickListener {
+-            AppTheme.darkThemeSelected.record(AppTheme.DarkThemeSelectedExtra("SETTINGS"))
+-            setNewTheme(AppCompatDelegate.MODE_NIGHT_YES)
+-        }
+-    }
+-
+-    private fun bindDarkestTheme() {
+-        val settings = requireComponents.settings
+-        radioDarkestTheme = requirePreference(R.string.pref_key_oled_theme)
+-        radioDarkestTheme.isVisible = settings.enableOledTheme
+-        radioDarkestTheme.onClickListener {
+-            AppTheme.oledThemeSelected.record(AppTheme.OledThemeSelectedExtra("SETTINGS"))
+-            setNewTheme(AppCompatDelegate.MODE_NIGHT_YES, useOledTheme = true)
+-        }
+-    }
+-
+-    private fun bindFollowDeviceTheme() {
+-        radioFollowDeviceTheme = requirePreference(R.string.pref_key_follow_device_theme)
+-        if (SDK_INT >= Build.VERSION_CODES.P) {
+-            radioFollowDeviceTheme.onClickListener {
+-                setNewTheme(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+-            }
+-        }
+-    }
+-
+-    private fun setNewTheme(mode: Int, useOledTheme: Boolean = false) {
+-        // Avoid recreating the activity if the selected theme is already applied. Dark and Darkest both use
+-        // MODE_NIGHT_YES, so switching between them leaves the night mode unchanged.
+-        if (AppCompatDelegate.getDefaultNightMode() == mode && isOledThemeApplied == useOledTheme) return
+-
+-        isOledThemeApplied = useOledTheme
+-        AppCompatDelegate.setDefaultNightMode(mode)
+-        activity?.recreate()
+-        with(requireComponents.core) {
+-            engine.settings.preferredColorScheme = getPreferredColorScheme()
+-        }
+-        requireComponents.useCases.sessionUseCases.reload.invoke()
+-    }
+-
+     private fun setupToolbarCategory() {
+         val topPreference = requirePreference<RadioButtonPreference>(R.string.pref_key_toolbar_top)
+         topPreference.onClickListener {
+diff --git a/mobile/android/fenix/app/src/main/res/xml/customization_preferences.xml b/mobile/android/fenix/app/src/main/res/xml/customization_preferences.xml
+index 1f6b346..3126064 100644
+--- a/mobile/android/fenix/app/src/main/res/xml/customization_preferences.xml
++++ b/mobile/android/fenix/app/src/main/res/xml/customization_preferences.xml
+@@ -5,50 +5,7 @@
+ <androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:app="http://schemas.android.com/apk/res-auto"
+     android:key="@string/pref_key_customization_preference_screen" >
+-    <androidx.preference.PreferenceCategory
+-        android:layout="@layout/preference_cat_style"
+-        app:isPreferenceVisible="false"
+-        android:title="@string/preferences_app_icon"
+-        android:key="@string/pref_key_customization_category_app_icon"
+-        app:allowDividerBelow="false"
+-        app:iconSpaceReserved="false">
+-        <org.mozilla.fenix.iconpicker.ui.AppIconPreference
+-            android:key="@string/pref_key_app_icon" />
+-    </androidx.preference.PreferenceCategory>
+-
+-    <androidx.preference.PreferenceCategory
+-        android:layout="@layout/preference_cat_style"
+-        app:isPreferenceVisible="false"
+-        android:title="@string/preferences_theme"
+-        app:iconSpaceReserved="false">
+-        <org.mozilla.fenix.settings.RadioButtonPreference
+-            android:defaultValue="@bool/underAPI28"
+-            android:key="@string/pref_key_light_theme"
+-            android:title="@string/preference_light_theme" />
+ 
+-        <org.mozilla.fenix.settings.RadioButtonPreference
+-            android:defaultValue="false"
+-            android:key="@string/pref_key_dark_theme"
+-            android:title="@string/preference_dark_theme" />
+-
+-        <org.mozilla.fenix.settings.RadioButtonPreference
+-            android:defaultValue="false"
+-            android:key="@string/pref_key_oled_theme"
+-            android:title="@string/preference_oled_theme"
+-            android:visible="false" />
+-
+-        <org.mozilla.fenix.settings.RadioButtonPreference
+-            android:defaultValue="false"
+-            android:key="@string/pref_key_auto_battery_theme"
+-            android:title="@string/preference_auto_battery_theme"
+-            app:isPreferenceVisible="@bool/underAPI28" />
+-
+-        <org.mozilla.fenix.settings.RadioButtonPreference
+-            android:defaultValue="@bool/API28"
+-            android:key="@string/pref_key_follow_device_theme"
+-            android:title="@string/preference_follow_device_theme"
+-            app:isPreferenceVisible="@bool/API28" />
+-    </androidx.preference.PreferenceCategory>
+ 
+     <androidx.preference.PreferenceCategory
+         android:layout="@layout/preference_cat_style"

@@ -1,0 +1,182 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index ccccffd..6017f5a 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -53,8 +53,8 @@ android {
+         applicationId "com.firefoxblack.browser.lab"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+-        versionCode 3
+-        versionName "162.0.1-black.3"
++        versionCode 4
++        versionName "162.0.1-black.4"
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         testInstrumentationRunnerArguments clearPackageData: 'true'
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
+index 7382b10..11825fa 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/TopSites.kt
+@@ -4,7 +4,13 @@
+ 
+ package org.mozilla.fenix.home.topsites
+ 
++import android.content.SharedPreferences
+ import androidx.compose.foundation.combinedClickable
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.itemsIndexed
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.runtime.DisposableEffect
++import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.foundation.interaction.MutableInteractionSource
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+@@ -174,6 +180,78 @@ fun TopSites(
+                 .testTag(TopSitesTestTag.TOP_SITES)
+                 .padding(horizontal = horizontalMargin)
+     ) {
++        val prefs = LocalContext.current.getSharedPreferences("black_tools", 0)
++        var listMode by remember(prefs) { mutableStateOf(prefs.getBoolean("list", false)) }
++        DisposableEffect(prefs) {
++            val listener = SharedPreferences.OnSharedPreferenceChangeListener { store, key ->
++                if (key == "list" || key == null) listMode = store.getBoolean("list", false)
++            }
++            prefs.registerOnSharedPreferenceChangeListener(listener)
++            onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
++        }
++        if (listMode) {
++            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
++                item {
++                    TextButton(onClick = onAddShortcutClicked, modifier = Modifier.fillMaxWidth()) {
++                        Text(stringResource(R.string.homepage_shortcuts_add_shortcut), color = topSiteColors.titleTextColor)
++                    }
++                }
++                itemsIndexed(topSites) { index, site ->
++                    val menu = getMenuItems(
++                        topSite = site,
++                        onOpenInPrivateTabClicked = onOpenInPrivateTabClicked,
++                        onEditTopSiteClicked = onEditTopSiteClicked,
++                        onRemoveTopSiteClicked = onRemoveTopSiteClicked,
++                        onSettingsClicked = onSettingsClicked,
++                        onSponsorPrivacyClicked = onSponsorPrivacyClicked,
++                    )
++                    var expanded by remember(site) { mutableStateOf(false) }
++                    val domain = remember(site.url) { android.net.Uri.parse(site.url).host.orEmpty() }
++                    Box(Modifier.fillMaxWidth()) {
++                        Column(
++                            Modifier.fillMaxWidth().heightIn(min = 56.dp)
++                                .combinedClickable(
++                                    onClick = { onTopSiteClick(site) },
++                                    onLongClick = {
++                                        onTopSiteLongClick(site)
++                                        expanded = true
++                                    },
++                                )
++                                .padding(horizontal = 12.dp, vertical = 8.dp),
++                            verticalArrangement = Arrangement.Center,
++                        ) {
++                            Text(
++                                text = site.title?.takeIf { it.isNotBlank() } ?: domain.ifEmpty { site.url },
++                                maxLines = 1,
++                                overflow = TextOverflow.Ellipsis,
++                                color = topSiteColors.titleTextColor,
++                                fontWeight = FontWeight.Medium,
++                                fontSize = 16.sp,
++                            )
++                            val suffix = if (site is TopSite.Provided) "  ·  " + stringResource(R.string.top_sites_sponsored_label) else ""
++                            Text(
++                                text = domain + suffix,
++                                maxLines = 1,
++                                overflow = TextOverflow.Ellipsis,
++                                color = topSiteColors.titleTextColor.copy(alpha = 0.72f),
++                                fontSize = 13.sp,
++                            )
++                        }
++                        ContextualMenu(
++                            modifier = Modifier.testTag(TopSitesTestTag.TOP_SITE_CONTEXTUAL_MENU),
++                            menuItems = menu,
++                            showMenu = expanded,
++                            onDismissRequest = { expanded = false },
++                        )
++                    }
++                    LaunchedEffect(site) {
++                        onTopSitesItemBound()
++                        if (site is TopSite.Provided) onTopSiteImpression(site, index)
++                    }
++                }
++            }
++            return@BoxWithConstraints
++        }
+         val columns = remember(maxWidth) { calculateTopSitesRowLayout(maxWidth).columns }
+         val collapsedCount = collapsedTopSitesCount(columns)
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
+index 1d7e236..e300833 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
+@@ -67,6 +67,7 @@ internal class BlackTools(private val host: PreferenceFragmentCompat, private va
+                 toast(R.string.black_restart)
+             }.show()
+         }
++        toggle("list", R.string.black_list, R.string.black_list_note)
+         number("parallel", R.string.black_parallel, (1..4).toList(), 2)
+         number("speed", R.string.black_speed, listOf(0, 64, 128, 256, 512, 1024, 2048, 4096, 8192), 0)
+         toggle("wifi", R.string.black_wifi, R.string.black_wifi_note)
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
+index cc64955..ea0cbd0 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/HomeSettingsFragment.kt
+@@ -69,6 +69,14 @@ class HomeSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
+     }
+ 
+     private fun setupPreferences() {
++        findPreference<SwitchPreferenceCompat>("black_home_list")?.apply {
++            val prefs = requireContext().getSharedPreferences("black_tools", 0)
++            isChecked = prefs.getBoolean("list", false)
++            setOnPreferenceChangeListener { _, value ->
++                prefs.edit().putBoolean("list", value as Boolean).apply()
++                true
++            }
++        }
+         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_show_top_sites).apply {
+             isChecked = fenixSettings.showTopSitesFeature
+             onPreferenceChangeListener = createMetricPreferenceChangeListener("most_visited_sites")
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index dac2077..f960a82 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -43,4 +43,6 @@
+     <string name="black_links_note">فقط نشانک‌های موبایل و تب‌های عادی وب. آدرس‌ها ممکن است اطلاعات حساس داشته باشند. بازیابی یک پوشهٔ جدید می‌سازد و صفحه‌ای باز نمی‌کند. حداقل ۱۰ نویسه وارد کنید.</string>
+     <string name="black_links_ok">تعداد لینک‌ها: %1$d</string>
+     <string name="black_links_fail">رمز، فایل و لینک‌ها را بررسی کنید. حداکثر ۲۰۰۰ لینک وب در هر فایل.</string>
++    <string name="black_list">نمایش فهرستی میانبرهای صفحهٔ اصلی</string>
++    <string name="black_list_note">عنوان و دامنه را بدون تصویر نشان می‌دهد. برای گزینه‌ها، انگشت را روی ردیف نگه دارید.</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index 8f8a0da..c30d28c 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -43,4 +43,6 @@
+     <string name="black_links_note">Only mobile bookmarks and regular web tabs. URLs may contain sensitive information. Restore creates one new folder without opening pages. Use at least 10 characters.</string>
+     <string name="black_links_ok">Links processed: %1$d</string>
+     <string name="black_links_fail">Check your password, file and links. Up to 2000 web links per archive.</string>
++    <string name="black_list">Show homepage shortcuts as a list</string>
++    <string name="black_list_note">Show titles and domains without images. Press and hold for options.</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/xml/home_preferences.xml b/mobile/android/fenix/app/src/main/res/xml/home_preferences.xml
+index 741471b..b6ef50e 100644
+--- a/mobile/android/fenix/app/src/main/res/xml/home_preferences.xml
++++ b/mobile/android/fenix/app/src/main/res/xml/home_preferences.xml
+@@ -9,6 +9,12 @@
+         android:key="@string/pref_key_show_top_sites"
+         android:title="@string/top_sites_toggle_top_recent_sites_4" />
+ 
++    <androidx.preference.SwitchPreferenceCompat
++        android:key="black_home_list"
++        android:persistent="false"
++        android:summary="@string/black_list_note"
++        android:title="@string/black_list" />
++
+     <androidx.preference.CheckBoxPreference
+         android:dependency="@string/pref_key_show_top_sites"
+         android:layout="@layout/checkbox_left_sub_preference"
