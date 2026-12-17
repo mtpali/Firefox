@@ -1,4 +1,4 @@
-"""Black 4 packaging and upgrade checks. Requires two APKs and previous primary."""
+"""Black 4 package checks. Optionally check companion signed by same key."""
 import os
 from pathlib import Path
 import subprocess
@@ -6,6 +6,7 @@ import sys
 import zipfile
 from verify_black3 import verify, require
 from verify_pair import pair
+from verify_black import inspect
 
 
 def four(apk):
@@ -18,7 +19,7 @@ def four(apk):
     xml = dump("xmltree", "--file", "res/xml/home_preferences.xml")
     require('"black_home_list"' in xml, "Missing Home list option")
     resources = dump("resources")
-    for key in ["black_pin_export", "black_pin_import", "black_profiles", "black_list"]:
+    for key in ["black_pin_export", "black_pin_import", "black_profiles", "black_list", "black_pin_migrate"]:
         require("string/" + key in resources, key)
     wanted = {b"/LauncherPins;", b"/LauncherLinks;", b"/ProfileSpace;", b"/ProfileContext;",
               b"/BlackProfiles;", b"phone-home.fblack", b"getPinnedShortcuts", b"black_profiles",
@@ -33,7 +34,12 @@ def four(apk):
 
 
 if __name__ == "__main__":
-    first, second, previous = map(Path, sys.argv[1:])
-    pair(first, second, previous)
-    four(first)
-    four(second)
+    apks = list(map(Path, sys.argv[1:]))
+    if len(apks) == 1:
+        inspect(apks[0])
+    elif len(apks) == 2:
+        pair(*apks)
+    else:
+        raise SystemExit("usage: verify_black4.py MAIN.apk [COMPANION.apk]")
+    for apk in apks:
+        four(apk)

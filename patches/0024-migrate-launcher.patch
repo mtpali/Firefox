@@ -1,0 +1,129 @@
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+index 22452b2..cc79a0b 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+@@ -40,6 +40,9 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+     private val importPins = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+         it?.let { uri -> password(uri, true, launcher = true) }
+     }
++    private val migratePins = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
++        it?.let { uri -> password(uri, true, launcher = true, migrate = true) }
++    }
+     private var busy = false
+     private val context get() = host.requireContext()
+     private val prefs get() = context.components.settings.preferences
+@@ -66,22 +69,22 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             if (manager.getLaunchIntentForPackage(target) != null &&
+                 manager.checkSignatures(context.packageName, target) == android.content.pm.PackageManager.SIGNATURE_MATCH
+             ) {
+-            val title = if (primary) R.string.black_second else R.string.black_first
+-            option(title) {
+-                val pm = context.packageManager
+-                val intent = pm.getLaunchIntentForPackage(target)
+-                if (intent != null && intent.component?.packageName == target &&
+-                    pm.checkSignatures(context.packageName, target) == android.content.pm.PackageManager.SIGNATURE_MATCH
+-                ) {
+-                    try {
+-                        host.startActivity(intent)
+-                    } catch (_: android.content.ActivityNotFoundException) {
++                val title = if (primary) R.string.black_second else R.string.black_first
++                option(title) {
++                    val pm = context.packageManager
++                    val intent = pm.getLaunchIntentForPackage(target)
++                    if (intent != null && intent.component?.packageName == target &&
++                        pm.checkSignatures(context.packageName, target) == android.content.pm.PackageManager.SIGNATURE_MATCH
++                    ) {
++                        try {
++                            host.startActivity(intent)
++                        } catch (_: android.content.ActivityNotFoundException) {
++                            message(R.string.black_install)
++                        }
++                    } else {
+                         message(R.string.black_install)
+                     }
+-                } else {
+-                    message(R.string.black_install)
+-                }
+-            }.setSummary(R.string.black_separate)
++                }.setSummary(R.string.black_separate)
+             }
+         }
+         val agent = option(R.string.black_agent) { chooseAgent() }
+@@ -127,6 +130,8 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         }.setSummary(R.string.black_pin_note)
+         option(R.string.black_pin_import) { if (!busy) importPins.launch(arrayOf("*/*")) }
+             .setSummary(R.string.black_pin_restore_note)
++        option(R.string.black_pin_migrate) { if (!busy) migratePins.launch(arrayOf("*/*")) }
++            .setSummary(R.string.black_migrate_note)
+         option(R.string.black_links) { if (!busy) exportLinks.launch("links.fblack") }
+         option(R.string.black_restore_links) { if (!busy) importLinks.launch(arrayOf("*/*")) }
+         option(R.string.black_export) { if (!busy) create.launch("shortcuts.fblack") }
+@@ -171,7 +176,7 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         Toast.makeText(context, id, Toast.LENGTH_LONG).show()
+     }
+ 
+-    private fun password(uri: Uri, restore: Boolean, links: Boolean = false, launcher: Boolean = false) {
++    private fun password(uri: Uri, restore: Boolean, links: Boolean = false, launcher: Boolean = false, migrate: Boolean = false) {
+         if (busy || uri.scheme != "content") return
+         val field = EditText(context).apply {
+             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+@@ -181,6 +186,7 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         }
+         val dialog = MaterialAlertDialogBuilder(context)
+             .setTitle(when {
++                migrate -> R.string.black_pin_migrate
+                 launcher && restore -> R.string.black_pin_import
+                 launcher -> R.string.black_pin_export
+                 links && restore -> R.string.black_restore_links
+@@ -189,6 +195,7 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+                 else -> R.string.black_export
+             })
+             .setMessage(when {
++                migrate -> R.string.black_migrate_note
+                 launcher && restore -> R.string.black_pin_restore_note
+                 launcher -> R.string.black_pin_note
+                 links -> R.string.black_links_note
+@@ -210,7 +217,7 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             host.lifecycleScope.launch {
+                 try {
+                     if (launcher) {
+-                        phoneLinks(app, uri, pass, restore)
++                        phoneLinks(app, uri, pass, restore, migrate)
+                         return@launch
+                     }
+                     val n = withContext(Dispatchers.IO) {
+@@ -236,9 +243,10 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         }
+     }
+ 
+-    private suspend fun phoneLinks(app: Context, uri: Uri, pass: CharArray, restore: Boolean) {
++    private suspend fun phoneLinks(app: Context, uri: Uri, pass: CharArray, restore: Boolean, migrate: Boolean) {
+         val resolver = app.contentResolver
+-        val kind = ShortcutArchive.Kind.LAUNCHER
++        require(!migrate || restore)
++        val kind = if (migrate) ShortcutArchive.Kind.LINKS else ShortcutArchive.Kind.LAUNCHER
+         val (entries, existing) = withContext(Dispatchers.IO) {
+             val current = LauncherPins.current(app)
+             if (restore) {
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index b7bc1e0..b83f6dc 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -65,4 +65,6 @@
+     <string name="black_switch">ذخیرهٔ تب‌ها و راه‌اندازی مجدد</string>
+     <string name="black_profile_notice">با تعویض پروفایل، مرورگر دوباره اجرا و تب‌های خصوصی بسته می‌شوند. ممکن است فرم‌های ذخیره‌نشده از دست بروند. فقط با اطلاعات آزمایشی تست کنید. مجوزهای اندروید، میانبرهای گوشی و فایل‌های دانلودشده مشترک‌اند. در تست از همگام‌سازی استفاده نکنید.</string>
+     <string name="black_profile_busy">تعویض انجام نشد. صبر کنید تب‌ها بازیابی شوند و دانلودهای در حال اجرا را متوقف کنید، سپس دوباره تلاش کنید.</string>
++    <string name="black_pin_migrate">افزودن میانبر گوشی از پشتیبان مرورگر قبلی</string>
++    <string name="black_migrate_note">فایل shortcuts.fblack یا links.fblack را انتخاب کنید. رمز آن را بزنید و آدرس‌های دلخواه را به صفحهٔ اصلی گوشی اضافه کنید. فقط لینک‌های وب خوانده می‌شوند.</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index a8b738b..0506576 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -65,4 +65,6 @@
+     <string name="black_switch">Save tabs and restart</string>
+     <string name="black_profile_notice">This restarts Firefox Black. Private tabs will close and unsaved forms may be lost. Use test data only. Profiles share the Android app, permissions, launcher links and downloaded files. Avoid Sync while testing.</string>
+     <string name="black_profile_busy">Could not switch safely. Wait for tabs to load and pause active downloads, then retry.</string>
++    <string name="black_pin_migrate">Pin links from an earlier browser backup</string>
++    <string name="black_migrate_note">Choose a shortcuts.fblack or links.fblack file, enter its password and select addresses to add to this phone. Only web links are imported.</string>
+ </resources>

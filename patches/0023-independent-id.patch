@@ -1,0 +1,67 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index 6017f5a..fb12ce1 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -50,7 +50,7 @@ android {
+             arg("room.schemaLocation", "$projectDir/schemas".toString())
+         }
+ 
+-        applicationId "com.firefoxblack.browser.lab"
++        applicationId "com.firefoxblack.browser.v4"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+         versionCode 4
+@@ -70,7 +70,7 @@ android {
+         // This should be the base URL used to call the AMO API.
+         buildConfigField "String", "AMO_SERVER_URL", "\"https://services.addons.mozilla.org\""
+ 
+-        def deepLinkSchemeValue = secondBlackProfile ? "firefoxblack-lab-second" : "firefoxblack-lab"
++        def deepLinkSchemeValue = secondBlackProfile ? "firefoxblack-four-second" : "firefoxblack-four"
+         buildConfigField "String", "DEEP_LINK_SCHEME", "\"$deepLinkSchemeValue\""
+ 
+         manifestPlaceholders = [
+diff --git a/mobile/android/fenix/app/src/main/AndroidManifest.xml b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+index c538f07..8ea0a86 100644
+--- a/mobile/android/fenix/app/src/main/AndroidManifest.xml
++++ b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+@@ -7,8 +7,8 @@
+     xmlns:tools="http://schemas.android.com/tools">
+ 
+     <queries>
+-        <package android:name="com.firefoxblack.browser.lab.debug" />
+-        <package android:name="com.firefoxblack.browser.lab.second.debug" />
++        <package android:name="com.firefoxblack.browser.v4.debug" />
++        <package android:name="com.firefoxblack.browser.v4.second.debug" />
+     </queries>
+ 
+     <uses-permission android:name="android.permission.INTERNET" />
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+index 9127ab6..22452b2 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+@@ -57,11 +57,15 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             group.addPreference(row)
+             return row
+         }
+-        val first = "com.firefoxblack.browser.lab.debug"
+-        val second = "com.firefoxblack.browser.lab.second.debug"
++        val first = "com.firefoxblack.browser.v4.debug"
++        val second = "com.firefoxblack.browser.v4.second.debug"
+         if (context.packageName == first || context.packageName == second) {
+             val primary = context.packageName == first
+             val target = if (primary) second else first
++            val manager = context.packageManager
++            if (manager.getLaunchIntentForPackage(target) != null &&
++                manager.checkSignatures(context.packageName, target) == android.content.pm.PackageManager.SIGNATURE_MATCH
++            ) {
+             val title = if (primary) R.string.black_second else R.string.black_first
+             option(title) {
+                 val pm = context.packageManager
+@@ -78,6 +82,7 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+                     message(R.string.black_install)
+                 }
+             }.setSummary(R.string.black_separate)
++            }
+         }
+         val agent = option(R.string.black_agent) { chooseAgent() }
+         agent.setSummary(R.string.black_agent_note)

@@ -7,11 +7,11 @@ import sys
 import zipfile
 from baseline import verify_arm64
 
-PACKAGE = 'com.firefoxblack.browser.lab.debug'
+PACKAGE = 'com.firefoxblack.browser.v4.debug'
 
 
 def inspect(apk, second=False):
-    package = 'com.firefoxblack.browser.lab.second.debug' if second else PACKAGE
+    package = 'com.firefoxblack.browser.v4.second.debug' if second else PACKAGE
     label = 'Firefox Black B' if second else 'Firefox Black'
     tools = Path(os.environ['ANDROID_HOME']) / 'build-tools/37.0.0'
     subprocess.run([tools / 'apksigner', 'verify', apk], check=True)
@@ -35,7 +35,7 @@ def inspect(apk, second=False):
         raise ValueError('Expected English fallback and Persian resources only')
     subprocess.run([tools / 'zipalign', '-c', '-P', '16', '4', apk], check=True)
     manifest = dump('xmltree', '--file', 'AndroidManifest.xml')
-    scheme = 'firefoxblack-lab-second' if second else 'firefoxblack-lab'
+    scheme = 'firefoxblack-four-second' if second else 'firefoxblack-four'
     if f'"{scheme}"' not in manifest or 'android:sharedUserId(' in manifest:
         raise ValueError('Unexpected profile isolation metadata')
     # Fenix launches through an activity-alias, omitted by aapt2 badging.
