@@ -1,0 +1,29 @@
+diff --git a/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs b/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs
+index ead9755..1491c42 100644
+--- a/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs
++++ b/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs
+@@ -51,6 +51,24 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+             Services.focus.focusedElement ||
+             element.ownerDocument?.activeElement;
+           if (element == focusedElement) {
++            // An SPA can mount a verification step after pageshow without
++            // adding a password field. Register it before notifying Android.
++            if (
++              !this._autofillInfos?.has(element) &&
++              element.ownerDocument === this.document &&
++              element.isConnected &&
++              !element.disabled &&
++              !element.readOnly &&
++              this.contentWindow.isSecureContext &&
++              element.getAutocompleteInfo()?.fieldName === "one-time-code"
++            ) {
++              const formLike = element.form
++                ? lazy.FormLikeFactory.createFromForm(element.form)
++                : lazy.FormLikeFactory.createFromField(element);
++              // addElement already reports focus for the active field.
++              this.addElement(formLike);
++              return;
++            }
+             this.onFocus(focusedElement);
+           }
+         });
