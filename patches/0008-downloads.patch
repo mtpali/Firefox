@@ -1,0 +1,239 @@
+diff --git a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
+index 0558dab..41ac3dc 100644
+--- a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
++++ b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
+@@ -208,7 +208,7 @@ abstract class AbstractFetchDownloadService : Service() {
+                             setDownloadJobStatus(currentDownloadJobState, DOWNLOADING)
+ 
+                             currentDownloadJobState.job = ioScope.launch {
+-                                startDownloadJob(currentDownloadJobState)
++                                blackQueue(currentDownloadJobState)
+                             }
+                         }
+                         emitNotificationResumeFact()
+@@ -231,7 +231,7 @@ abstract class AbstractFetchDownloadService : Service() {
+                         setDownloadJobStatus(currentDownloadJobState, DOWNLOADING)
+ 
+                         currentDownloadJobState.job = ioScope.launch {
+-                            startDownloadJob(currentDownloadJobState)
++                            blackQueue(currentDownloadJobState)
+                         }
+ 
+                         emitNotificationTryAgainFact()
+@@ -334,7 +334,7 @@ abstract class AbstractFetchDownloadService : Service() {
+ 
+         if (actualStatus == DOWNLOADING) {
+             downloadJobState.job = ioScope.launch {
+-                startDownloadJob(downloadJobState)
++                blackQueue(downloadJobState)
+             }
+         }
+ 
+@@ -512,6 +512,72 @@ abstract class AbstractFetchDownloadService : Service() {
+         ioScope.cancel()
+     }
+ 
++    private val blackPrefs by lazy { context.getSharedPreferences("black_tools", 0) }
++    private val slots by lazy {
++        kotlinx.coroutines.sync.Semaphore(blackPrefs.getInt("parallel", 2).coerceIn(1, 4))
++    }
++
++    private fun unmeteredWifi(): Boolean {
++        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
++        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
++        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) &&
++            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
++    }
++
++    private suspend fun blackQueue(job: DownloadJobState) {
++        slots.acquire()
++        try {
++            if (getDownloadJobStatus(job) != DOWNLOADING) return
++            if (blackPrefs.getBoolean("wifi", false) && !unmeteredWifi()) {
++                job.state.response?.close()
++                setDownloadJobStatus(job, if (job.currentBytesCopied > 0) PAUSED else FAILED)
++                return
++            }
++            startDownloadJob(job)
++        } finally {
++            slots.release()
++        }
++    }
++
++    private fun prefetch(download: DownloadState, res: Response, input: InputStream): BlackTail? {
++        if (!blackPrefs.getBoolean("ranges", false) || download.private || res.status != 200 ||
++            blackPrefs.getInt("speed", 0) != 0 || blackPrefs.getBoolean("wifi", false) ||
++            res.url != download.url || res.headers["Accept-Ranges"] != "bytes" ||
++            res.headers["Content-Encoding"] != null || res.headers["Set-Cookie"] != null ||
++            res.headers["Vary"] != null || res.headers["Cache-Control"]?.split(",")?.none {
++                it.trim().equals("public", true)
++            } != false
++        ) return null
++        val uri = android.net.Uri.parse(res.url)
++        if (uri.scheme != "https" || uri.host.isNullOrEmpty() || uri.userInfo != null ||
++            uri.query != null || uri.fragment != null
++        ) return null
++        val size = res.headers["Content-Length"]?.toLongOrNull() ?: return null
++        if (size < 4194304L) return null
++        val tag = res.headers["ETag"] ?: return null
++        if (!tag.matches(Regex("\"[!#-~]{1,256}\""))) return null
++        val start = size - minOf(size / 2, 4194304L)
++        return BlackTail(input, start) {
++            val request = Request(
++                url = res.url,
++                headers = MutableHeaders("Range" to "bytes=$start-", "If-Range" to tag, "Accept-Encoding" to "identity"),
++                cookiePolicy = Request.CookiePolicy.OMIT,
++                redirect = Request.Redirect.MANUAL,
++                connectTimeout = 8L to java.util.concurrent.TimeUnit.SECONDS,
++                readTimeout = 15L to java.util.concurrent.TimeUnit.SECONDS,
++                useCaches = false,
++            )
++            httpClient.fetch(request).use { part ->
++                if (part.url != res.url || part.headers["Content-Encoding"] != null ||
++                    part.headers["Content-Length"]?.toLongOrNull() != size - start
++                ) return@use null
++                part.body.useStream {
++                    BlackTail.validated(it, start, size, part.status, tag, part.headers["ETag"], part.headers["Content-Range"])
++                }
++            }
++        }
++    }
++
+     @Suppress("TooGenericExceptionCaught")
+     internal fun startDownloadJob(currentDownloadJobState: DownloadJobState) {
+         logger.debug("Starting download for ${currentDownloadJobState.state.id} ")
+@@ -782,7 +848,17 @@ abstract class AbstractFetchDownloadService : Service() {
+ 
+         var isInStreamClosed = false
+         // To ensure that we copy all files (even ones that don't have fileSize, we must NOT check < fileSize
++        val pace = BlackPace(blackPrefs.getInt("speed", 0).coerceIn(0, 8192))
++        val wifi = blackPrefs.getBoolean("wifi", false)
++        var nextCheck = 0L
+         while (getDownloadJobStatus(downloadJobState) == DOWNLOADING) {
++            if (wifi && android.os.SystemClock.elapsedRealtime() >= nextCheck) {
++                if (!unmeteredWifi()) {
++                    setDownloadJobStatus(downloadJobState, if (downloadJobState.currentBytesCopied > 0) PAUSED else FAILED)
++                    break
++                }
++                nextCheck = android.os.SystemClock.elapsedRealtime() + 500
++            }
+             var bytesRead: Int
+             try {
+                 bytesRead = inStream.read(data)
+@@ -797,6 +873,9 @@ abstract class AbstractFetchDownloadService : Service() {
+             if (bytesRead == -1) {
+                 break
+             }
++            val delay = pace.waitMillis(bytesRead)
++            if (delay > 0) Thread.sleep(delay)
++            if (getDownloadJobStatus(downloadJobState) != DOWNLOADING) break
+             downloadJobState.currentBytesCopied += bytesRead
+ 
+             throttleUpdateDownload(downloadJobState.currentBytesCopied)
+@@ -1000,13 +1079,15 @@ abstract class AbstractFetchDownloadService : Service() {
+                 shouldUseScopedStorage = shouldUseScopedStorage(),
+                 onUpdateState = ::updateDownloadState,
+                 block = { outStream ->
+-                    copyInChunkStatus =
+-                        copyInChunks(
++                    val part = if (append) null else prefetch(newDownloadState, response, inStream)
++                    part.use {
++                        copyInChunkStatus = copyInChunks(
+                             downloadJobState = currentDownloadJobState,
+-                            inStream = inStream,
++                            inStream = part ?: inStream,
+                             outStream = outStream,
+                             downloadWithHttpClient = usesHttpClient,
+                         )
++                    }
+                 },
+             )
+ 
+diff --git a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/BlackTransfer.kt b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/BlackTransfer.kt
+new file mode 100644
+index 0000000..19bd103
+--- /dev/null
++++ b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/BlackTransfer.kt
+@@ -0,0 +1,82 @@
++package mozilla.components.feature.downloads
++
++import java.io.ByteArrayInputStream
++import java.io.InputStream
++import java.util.concurrent.FutureTask
++import java.util.concurrent.TimeUnit
++
++internal class BlackPace(private val kib: Int, private val start: Long = System.nanoTime()) {
++    private var total = 0L
++
++    fun waitMillis(count: Int, now: Long = System.nanoTime()): Long {
++        if (kib <= 0) return 0
++        total += count
++        val due = total * 1000 / (kib * 1024L)
++        return (due - (now - start) / 1_000_000).coerceAtLeast(0)
++    }
++}
++
++internal class BlackTail(
++    private val source: InputStream,
++    private var remaining: Long,
++    fetch: () -> ByteArray?,
++) : InputStream() {
++    private val task = FutureTask<ByteArray?> { fetch() }
++    private var tail: InputStream? = null
++
++    init {
++        Thread(task, "BlackRange").apply { isDaemon = true }.start()
++    }
++
++    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
++        if (length == 0) return 0
++        if (remaining > 0) {
++            val count = source.read(buffer, offset, minOf(length.toLong(), remaining).toInt())
++            if (count > 0) remaining -= count
++            return count
++        }
++        if (tail == null) {
++            val bytes = try {
++                task.get(2, TimeUnit.SECONDS)
++            } catch (_: Exception) {
++                task.cancel(true)
++                null
++            }
++            tail = bytes?.let { ByteArrayInputStream(it) } ?: source
++        }
++        return requireNotNull(tail).read(buffer, offset, length)
++    }
++
++    override fun read(): Int {
++        val one = ByteArray(1)
++        return if (read(one) == -1) -1 else one[0].toInt() and 255
++    }
++
++    override fun close() {
++        task.cancel(true)
++    }
++
++    companion object {
++        fun validated(
++            stream: InputStream,
++            start: Long,
++            size: Long,
++            status: Int,
++            expected: String,
++            tag: String?,
++            range: String?,
++        ): ByteArray? {
++            if (status != 206 || expected != tag || range != "bytes $start-${size - 1}/$size") return null
++            if (size - start !in 1L..4194304L) return null
++            val data = ByteArray((size - start).toInt())
++            var offset = 0
++            while (offset < data.size) {
++                if (Thread.currentThread().isInterrupted) return null
++                val n = stream.read(data, offset, data.size - offset)
++                if (n <= 0) return null
++                offset += n
++            }
++            return data.takeIf { stream.read() == -1 }
++        }
++    }
++}
