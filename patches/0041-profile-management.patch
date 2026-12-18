@@ -1,0 +1,337 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index ea8cc66..a360797 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -53,8 +53,8 @@ android {
+         applicationId "com.firefoxblack.browser.stable"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+-        versionCode 9
+-        versionName "162.0.1-black.9"
++        versionCode 10
++        versionName "162.0.1-black.10"
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         testInstrumentationRunnerArguments clearPackageData: 'true'
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/BlackProfiles.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/BlackProfiles.kt
+index df16992..c6a5a58 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/BlackProfiles.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/BlackProfiles.kt
+@@ -6,6 +6,7 @@ import android.content.SharedPreferences
+ import android.text.InputFilter
+ import android.widget.EditText
+ import android.widget.Toast
++import androidx.core.widget.doAfterTextChanged
+ import androidx.lifecycle.lifecycleScope
+ import androidx.preference.PreferenceFragmentCompat
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder
+@@ -22,17 +23,19 @@ internal object BlackProfiles {
+     private const val SELECTED = "selected"
+     private const val TRIAL = "first_start"
+     private const val PREFIX = "name."
++    private lateinit var baseContext: Context
+     private lateinit var catalog: SharedPreferences
+     private var active = MAIN
+     private var switching = false
+ 
+     fun attach(base: Context): Context {
++        baseContext = base
+         catalog = base.getSharedPreferences("black_profile_catalog", Context.MODE_PRIVATE)
+         val id = catalog.getString(SELECTED, MAIN) ?: MAIN
+         active = MAIN
+         if (id == MAIN) return base
+         val scope = runCatching { ProfileSpace(id) }.getOrNull()
+-        if (scope == null || !catalog.contains(PREFIX + id) || catalog.getString(TRIAL, null) == id) {
++        if (scope == null || catalog.contains(PENDING + id) || !catalog.contains(PREFIX + id) || catalog.getString(TRIAL, null) == id) {
+             catalog.edit().remove(TRIAL).remove(SELECTED).commit()
+             return base
+         }
+@@ -69,16 +72,128 @@ internal object BlackProfiles {
+                     edit(host, UUID.randomUUID().toString(), "")
+                 } else {
+                     val (id, name) = profiles[index]
+-                    val info = MaterialAlertDialogBuilder(context).setTitle(name)
++                    manage(host, id, name)
++                }
++            }.show()
++    }
++
++    private const val PENDING = "cleanup."
++
++    private fun manage(host: PreferenceFragmentCompat, id: String, name: String) {
++        val context = host.requireContext()
++        val pending = catalog.contains(PENDING + id)
++        val options = mutableListOf<Int>()
++        if (id != active && !pending) options.add(R.string.black_switch)
++        if (id != MAIN && !pending) options.add(R.string.black_rename)
++        options.add(R.string.black_profile_size)
++        if (id != MAIN && id != active) {
++            options.add(R.string.black_profile_reset)
++            options.add(R.string.black_profile_delete)
++        } else {
++            options.add(if (id == MAIN) R.string.black_original_locked else R.string.black_active_locked)
++        }
++        MaterialAlertDialogBuilder(context).setTitle(name)
++            .setItems(options.map { context.getString(it) }.toTypedArray()) { _, position ->
++                when (val action = options[position]) {
++                    R.string.black_switch -> MaterialAlertDialogBuilder(context).setTitle(name)
+                         .setMessage(R.string.black_profile_notice)
+                         .setNegativeButton(android.R.string.cancel, null)
+-                    if (id != MAIN) info.setNeutralButton(R.string.black_rename) { _, _ -> edit(host, id, name) }
+-                    if (id != active) info.setPositiveButton(R.string.black_switch) { _, _ -> switch(host, id) }
+-                    info.show()
++                        .setPositiveButton(R.string.black_switch) { _, _ -> switch(host, id) }.show()
++                    R.string.black_rename -> edit(host, id, name)
++                    R.string.black_profile_size -> measure(host, id, name)
++                    R.string.black_profile_delete, R.string.black_profile_reset ->
++                        confirm(host, id, name, action)
++                    else -> Toast.makeText(context, action, Toast.LENGTH_LONG).show()
++                }
++            }.setNegativeButton(android.R.string.cancel, null).show()
++    }
++
++    private fun storage() = ProfileFiles(
++        baseContext.dataDir, baseContext.noBackupFilesDir, baseContext.cacheDir, baseContext.filesDir,
++    )
++
++    private fun measure(host: PreferenceFragmentCompat, id: String, name: String) {
++        val context = host.requireContext()
++        val dialog = MaterialAlertDialogBuilder(context).setTitle(name)
++            .setMessage(R.string.black_measuring).setPositiveButton(android.R.string.ok, null).show()
++        val job = host.lifecycleScope.launch {
++            val size = withContext(Dispatchers.IO) { runCatching { storage().bytes(id) }.getOrNull() }
++            if (dialog.isShowing && host.isAdded) {
++                val text = if (size == null) context.getString(R.string.black_size_unknown) else {
++                    val formatted = android.text.format.Formatter.formatFileSize(context, size)
++                    context.getString(R.string.black_size_value, formatted)
+                 }
++                dialog.setMessage(text)
++            }
++        }
++        dialog.setOnDismissListener { job.cancel() }
++    }
++
++    private fun confirm(host: PreferenceFragmentCompat, id: String, name: String, action: Int) {
++        val context = host.requireContext()
++        val reset = action == R.string.black_profile_reset
++        val message = if (reset) R.string.black_reset_warning else R.string.black_delete_warning
++        MaterialAlertDialogBuilder(context).setTitle(action).setMessage(context.getString(message, name))
++            .setNegativeButton(android.R.string.cancel, null)
++            .setPositiveButton(R.string.black_continue) { _, _ ->
++                val input = EditText(context).apply {
++                    isSingleLine = true
++                    isSaveEnabled = false
++                    inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
++                }
++                val dialog = MaterialAlertDialogBuilder(context).setTitle(action)
++                    .setMessage(context.getString(R.string.black_type_name, name)).setView(input)
++                    .setNegativeButton(android.R.string.cancel, null)
++                    .setPositiveButton(action) { _, _ ->
++                        if (input.text.toString() == name) cleanup(host, id, name, reset)
++                    }.show()
++                val button = dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
++                button.isEnabled = false
++                input.doAfterTextChanged { button.isEnabled = it.toString() == name }
+             }.show()
+     }
+ 
++    private fun cleanup(host: PreferenceFragmentCompat, id: String, name: String, reset: Boolean) {
++        if (switching || id == MAIN || id == active || !host.isResumed) return
++        val context = host.requireContext()
++        switching = true
++        val progress = MaterialAlertDialogBuilder(context).setMessage(R.string.black_cleaning)
++            .setCancelable(false).show()
++        host.lifecycleScope.launch {
++            try {
++                val success = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
++                    runCatching {
++                        val selected = catalog.getString(SELECTED, MAIN) ?: MAIN
++                        check(selected != id && catalog.getString(PREFIX + id, null) == name)
++                        ProfileSpace(id)
++                        // A process death mid-cleanup must not reopen a partially erased profile.
++                        check(catalog.edit().putBoolean(PENDING + id, true).commit())
++                        storage().eraseInactive(id, active, selected)
++                        val changes = catalog.edit().remove(PREFIX + id).remove("ready.$id").remove(PENDING + id)
++                        if (catalog.getString(TRIAL, null) == id) changes.remove(TRIAL)
++                        if (reset) changes.putString(PREFIX + UUID.randomUUID().toString(), name)
++                        check(changes.commit())
++                    }.isSuccess
++                }
++                if (host.isResumed) {
++                    val result = when {
++                        !success -> R.string.black_cleanup_failed
++                        reset -> R.string.black_reset_done
++                        else -> R.string.black_delete_done
++                    }
++                    Toast.makeText(context, result, Toast.LENGTH_LONG).show()
++                    if (success) {
++                        switching = false
++                        show(host)
++                    }
++                }
++            } finally {
++                switching = false
++                if (progress.isShowing) progress.dismiss()
++            }
++        }
++    }
++
+     private fun edit(host: PreferenceFragmentCompat, id: String, oldName: String) {
+         val context = host.requireContext()
+         val input = EditText(context).apply {
+@@ -106,7 +221,7 @@ internal object BlackProfiles {
+         fun blocked() = !core.store.state.restoreComplete || core.store.state.downloads.values.any {
+             it.status == DownloadState.Status.DOWNLOADING || it.status == DownloadState.Status.INITIATED
+         }
+-        if (switching || blocked()) {
++        if (switching || catalog.contains(PENDING + id) || blocked()) {
+             Toast.makeText(context, R.string.black_profile_busy, Toast.LENGTH_LONG).show()
+             return
+         }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/ProfileFiles.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/ProfileFiles.kt
+new file mode 100644
+index 0000000..f380a9d
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/black/ProfileFiles.kt
+@@ -0,0 +1,91 @@
++package org.mozilla.fenix.black
++
++import java.io.File
++import java.io.IOException
++import java.nio.file.FileVisitResult
++import java.nio.file.Files
++import java.nio.file.LinkOption
++import java.nio.file.Path
++import java.nio.file.SimpleFileVisitor
++import java.nio.file.attribute.BasicFileAttributes
++
++/** Read-only estimate for the original profile. Only an inactive UUID can be erased. */
++internal class ProfileFiles(
++    private val data: File,
++    private val unbacked: File,
++    private val cache: File,
++    private val files: File,
++) {
++    private val prefs = File(data, "shared_prefs")
++
++    private fun checkRoot(root: File) {
++        check(!Files.isSymbolicLink(root.toPath()))
++        check(Files.notExists(root.toPath()) || root.isDirectory)
++    }
++
++    private fun targets(id: String): List<File> {
++        val scope = ProfileSpace(id)
++        val paths = listOf(unbacked, cache).map { parent ->
++            checkRoot(parent)
++            val root = File(parent, "black_profiles")
++            checkRoot(root)
++            File(root, scope.id)
++        }
++        checkRoot(prefs)
++        val xml = if (Files.notExists(prefs.toPath())) emptyList() else {
++            checkNotNull(prefs.listFiles()).filter {
++                it.name.startsWith(scope.preference("")) &&
++                    (it.name.endsWith(".xml") || it.name.endsWith(".xml.bak"))
++            }.onEach { check(!it.isDirectory && !Files.isSymbolicLink(it.toPath())) }
++        }
++        return paths + xml
++    }
++
++    fun bytes(id: String): Long {
++        val original = id == "main"
++        val roots = if (original) {
++            listOf(files, File(data, "databases"), unbacked, cache, prefs)
++        } else {
++            targets(id)
++        }
++        return roots.sumOf { visit(it, original, erase = false) }
++    }
++
++    fun eraseInactive(id: String, active: String, selected: String) {
++        require(id != active && id != selected)
++        val paths = targets(id)
++        paths.forEach { check(!Files.isSymbolicLink(it.toPath())) }
++        paths.forEach { visit(it, original = false, erase = true) }
++        check(targets(id).all { Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS) })
++    }
++
++    private fun visit(root: File, original: Boolean, erase: Boolean): Long {
++        check(!erase || !original)
++        if (Files.notExists(root.toPath(), LinkOption.NOFOLLOW_LINKS)) return 0L
++        var total = 0L
++        // walkFileTree does not follow symlinks. Never descend into another profile.
++        Files.walkFileTree(root.toPath(), object : SimpleFileVisitor<Path>() {
++            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
++                if (original && dir.fileName.toString() == "black_profiles") return FileVisitResult.SKIP_SUBTREE
++                return FileVisitResult.CONTINUE
++            }
++
++            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
++                val name = file.fileName.toString()
++                if (original && root == prefs && (name.startsWith("black.") || name.startsWith("black_profile_catalog."))) {
++                    return FileVisitResult.CONTINUE
++                }
++                if (attrs.isRegularFile) total += attrs.size()
++                if (erase) Files.delete(file)
++                return FileVisitResult.CONTINUE
++            }
++
++            override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
++                if (exc != null) throw exc
++                if (erase) Files.delete(dir)
++                return FileVisitResult.CONTINUE
++            }
++        })
++        return total
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index ec500f4..18cb5f3 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -97,4 +97,20 @@
+     <string name="black_media_video">ویدیو · %1$s</string>
+     <string name="black_media_audio">صدا · %1$s</string>
+     <string name="black_media_save">دانلود</string>
++    <string name="black_profile_size">حجم پروفایل</string>
++    <string name="black_profile_reset">بازنشانی پروفایل</string>
++    <string name="black_profile_delete">حذف پروفایل</string>
++    <string name="black_original_locked">پروفایل اصلی در برابر حذف و بازنشانی محافظت می‌شود.</string>
++    <string name="black_active_locked">برای حذف یا بازنشانی ابتدا به پروفایل دیگری بروید.</string>
++    <string name="black_measuring">در حال محاسبهٔ حجم…</string>
++    <string name="black_size_unknown">محاسبهٔ حجم ممکن نشد. دوباره تلاش کنید.</string>
++    <string name="black_size_value">حدود %1$s با احتساب حافظهٔ موقت. ممکن است فایل‌های مشترک در حجم پروفایل اصلی محاسبه شوند. فایل‌های دانلودشده در این عدد نیستند.</string>
++    <string name="black_reset_warning">پروفایل «%1$s» بازنشانی شود؟ فقط نام آن می‌ماند. ورودها و داده‌های محلی سایت‌ها، تب‌ها، نشانک‌ها و تنظیمات این پروفایل پاک می‌شوند. دانلودهای مشترک باقی می‌مانند. این کار بازگشت‌پذیر نیست.</string>
++    <string name="black_delete_warning">پروفایل «%1$s» همراه با ورودها و داده‌های محلی سایت‌ها، تب‌ها، نشانک‌ها و تنظیمات آن حذف شود؟ دانلودهای مشترک باقی می‌مانند. این کار بازگشت‌پذیر نیست.</string>
++    <string name="black_continue">ادامه</string>
++    <string name="black_type_name">برای تأیید، نام پروفایل زیر را دقیق وارد کنید.\n\n%1$s</string>
++    <string name="black_cleaning">در حال پاک کردن داده‌های پروفایل…</string>
++    <string name="black_cleanup_failed">پاک‌سازی کامل نشد. ممکن است بخشی از داده‌ها پاک شده باشد. پیش از تعویض پروفایل دوباره حذف یا بازنشانی را انجام دهید.</string>
++    <string name="black_reset_done">پروفایل بازنشانی شد</string>
++    <string name="black_delete_done">پروفایل حذف شد</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index 1eb7749..c417977 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -97,4 +97,20 @@
+     <string name="black_media_video">Video · %1$s</string>
+     <string name="black_media_audio">Audio · %1$s</string>
+     <string name="black_media_save">Download</string>
++    <string name="black_profile_size">Profile storage</string>
++    <string name="black_profile_reset">Reset profile</string>
++    <string name="black_profile_delete">Delete profile</string>
++    <string name="black_original_locked">The original profile is protected.</string>
++    <string name="black_active_locked">Switch profiles before deleting or resetting.</string>
++    <string name="black_measuring">Calculating storage…</string>
++    <string name="black_size_unknown">Could not measure storage. Try again.</string>
++    <string name="black_size_value">About %1$s including cache. Shared app files may count toward the original profile. Downloads are excluded.</string>
++    <string name="black_reset_warning">Reset “%1$s”? Only its name will be kept. Its local logins, site data, tabs, bookmarks and settings will be lost. Shared downloads stay. This cannot be undone.</string>
++    <string name="black_delete_warning">Delete “%1$s” and its local logins, site data, tabs, bookmarks and settings? Shared downloads stay. This cannot be undone.</string>
++    <string name="black_continue">Continue</string>
++    <string name="black_type_name">To confirm, type the exact profile name below.\n\n%1$s</string>
++    <string name="black_cleaning">Clearing profile data…</string>
++    <string name="black_cleanup_failed">Cleanup incomplete. Some data may have been cleared. Retry reset or deletion before switching.</string>
++    <string name="black_reset_done">Profile reset</string>
++    <string name="black_delete_done">Profile deleted</string>
+ </resources>

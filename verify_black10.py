@@ -1,0 +1,21 @@
+"""Verify the optimized stable ARM64 build, including the v9 media and v10 profile controls."""
+from argparse import ArgumentParser
+from pathlib import Path
+from zipfile import ZipFile
+from verify_black8 import verify
+
+if __name__ == "__main__":
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("apk", type=Path)
+    parser.add_argument("--cert")
+    args = parser.parse_args()
+    verify(args.apk, args.cert, version=10)
+    markers = {b'cleanup.', b'black_profiles', b'black_profile_catalog', b'shared_prefs', b'.xml.bak'}
+    with ZipFile(args.apk) as archive:
+        for path in archive.namelist():
+            if path.startswith("classes") and path.endswith(".dex"):
+                dex = archive.read(path)
+                markers = {key for key in markers if key not in dex}
+    if markers:
+        raise ValueError(f"Missing profile management markers: {markers}")
+    print("Release 10 profile management markers verified")
