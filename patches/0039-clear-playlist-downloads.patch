@@ -1,0 +1,233 @@
+diff --git a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
+index 83b1000..a36ef2c 100644
+--- a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
++++ b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
+@@ -967,6 +967,29 @@ abstract class AbstractFetchDownloadService : Service() {
+         isResumingDownload: Boolean,
+         useHttpClient: Boolean,
+     ): DownloadResponse {
++        // A resumed playlist must restart, never send a byte offset to the manifest.
++        if (download.id.startsWith("fb9-hls-")) {
++            return DownloadResponse(MediaPlaylist.response(httpClient, download.url, download.contentType), true)
++        }
++        if (download.id.startsWith("fb9-media-")) {
++            val media = httpClient.fetch(Request(
++                url = download.url, headers = headers, cookiePolicy = Request.CookiePolicy.OMIT,
++                redirect = Request.Redirect.MANUAL,
++            ))
++            val kind = media.headers["Content-Type"]?.substringBefore(';')?.lowercase().orEmpty()
++            val start = media.headers["Content-Range"]
++            val whole = if (media.status == 206 && !isResumingDownload) {
++                val range = Regex("bytes 0-([0-9]+)/([0-9]+)").matchEntire(start.orEmpty())
++                val size = range?.groupValues?.get(2)?.toLongOrNull()
++                size != null && size > 0 && range.groupValues[1].toLongOrNull() == size - 1
++            } else true
++            if (!whole || !(kind.startsWith("audio/") || kind.startsWith("video/") ||
++                    kind in setOf("application/octet-stream", "application/ogg"))) {
++                media.close()
++                throw IOException("Incomplete or unsupported media response")
++            }
++            return DownloadResponse(media, true)
++        }
+         val request =
+             Request(
+                 url = download.url.sanitizeURL(),
+diff --git a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/MediaPlaylist.kt b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/MediaPlaylist.kt
+new file mode 100644
+index 0000000..e839e1f
+--- /dev/null
++++ b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/MediaPlaylist.kt
+@@ -0,0 +1,44 @@
++package mozilla.components.feature.downloads
++
++import java.io.IOException
++import java.util.concurrent.TimeUnit
++import mozilla.components.concept.fetch.Client
++import mozilla.components.concept.fetch.MutableHeaders
++import mozilla.components.concept.fetch.Request
++import mozilla.components.concept.fetch.Response
++
++/** Resolve the output type only after a deliberate tap. */
++object MediaPlaylist {
++    private fun load(client: Client, url: String, limit: Int): ByteArray {
++        val request = Request(
++            url = url, cookiePolicy = Request.CookiePolicy.OMIT, redirect = Request.Redirect.MANUAL,
++            connectTimeout = 8L to TimeUnit.SECONDS, readTimeout = 15L to TimeUnit.SECONDS, useCaches = false,
++        )
++        return client.fetch(request).use { response ->
++            if (response.status != 200 || response.url != url) throw IOException("Playlist resource unavailable")
++            val expected = response.headers["Content-Length"]?.toLongOrNull()
++            if (expected != null && expected > limit) throw IOException("Resource too large")
++            val data = response.body.useStream { MediaSegments.readLimited(it, limit) }
++            if (response.headers["Content-Encoding"] == null && expected != null && data.size.toLong() != expected) {
++                throw IOException("Short resource")
++            }
++            data
++        }
++    }
++
++    private fun parse(client: Client, url: String, audio: Boolean): MediaSegments {
++        val text = load(client, url, MediaSegments.MAX_PLAYLIST).toString(Charsets.UTF_8)
++        return MediaSegments.parse(url, text, audio)
++    }
++
++    /** Inspect a complete HTTPS media playlist, or return null if unsupported. Call off the main thread. */
++    fun inspect(client: Client, url: String, audio: Boolean): String? =
++        runCatching { parse(client, url, audio).mime }.getOrNull()
++
++    internal fun response(client: Client, url: String, mime: String?): Response {
++        val parsed = parse(client, url, mime == "audio/mp4")
++        if (parsed.mime != mime) throw IOException("Playlist type changed")
++        val stream = parsed.stream { load(client, it.toString(), MediaSegments.MAX_PART) }
++        return Response(url, 200, MutableHeaders("Content-Type" to parsed.mime), Response.Body(stream))
++    }
++}
+diff --git a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/MediaSegments.kt b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/MediaSegments.kt
+new file mode 100644
+index 0000000..1804088
+--- /dev/null
++++ b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/MediaSegments.kt
+@@ -0,0 +1,143 @@
++package mozilla.components.feature.downloads
++
++import java.io.ByteArrayInputStream
++import java.io.ByteArrayOutputStream
++import java.io.IOException
++import java.io.InputStream
++import java.net.URI
++
++/** Finite clear playlists only. Never fetch keys or forward credentials to a media host. */
++internal class MediaSegments private constructor(val files: List<URI>, val mime: String) {
++    companion object {
++        const val MAX_PLAYLIST = 512 * 1024
++        const val MAX_PART = 12 * 1024 * 1024
++        private val tags = setOf("#EXT-X-VERSION", "#EXT-X-TARGETDURATION", "#EXT-X-MEDIA-SEQUENCE",
++            "#EXT-X-PLAYLIST-TYPE", "#EXT-X-PROGRAM-DATE-TIME", "#EXT-X-ALLOW-CACHE")
++        private fun valid(uri: URI) = uri.scheme == "https" && !uri.host.isNullOrEmpty() &&
++            uri.rawUserInfo == null && uri.fragment == null && uri.toString().length <= 8192
++
++        fun parse(address: String, text: String, audio: Boolean): MediaSegments {
++            val root = URI(address)
++            require(valid(root) && text.length <= MAX_PLAYLIST)
++            val lines = text.removePrefix("\uFEFF").lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
++            require(lines.firstOrNull() == "#EXTM3U" && lines.last() == "#EXT-X-ENDLIST")
++            val files = mutableListOf<URI>()
++            var init = false
++            var duration = false
++            fun resolve(value: String): URI {
++                val url = root.resolve(value)
++                require(value.isNotEmpty() && valid(url) && url.port == root.port)
++                require(root.host.equals(url.host, true) ||
++                    (root.host.endsWith(".sndcdn.com", true) && url.host.endsWith(".sndcdn.com", true)))
++                return url
++            }
++            for (line in lines.dropLast(1)) {
++                when {
++                    line.startsWith("#EXT-X-MAP:") -> {
++                        require(!init && files.isEmpty() && !duration)
++                        val attr = line.substringAfter(":")
++                        require(attr.startsWith("URI=\"") && attr.endsWith('"') && attr.count { it == '"' } == 2)
++                        files.add(resolve(attr.substring(5, attr.length - 1)))
++                        init = true
++                    }
++                    line.startsWith("#EXTINF:") -> {
++                        require(!duration && line.substringAfter(':').substringBefore(',').toDouble() in 0.001..180.0)
++                        duration = true
++                    }
++                    line.startsWith("#EXT-X-") -> require(
++                        line == "#EXT-X-INDEPENDENT-SEGMENTS" || line.substringBefore(':') in tags,
++                    )
++                    !line.startsWith("#") -> {
++                        require(duration && files.size < 4096)
++                        files.add(resolve(line))
++                        duration = false
++                    }
++                }
++            }
++            require(!duration && files.size > (if (init) 1 else 0))
++            val path = files.first().path.lowercase()
++            val mime = when {
++                init -> if (audio) "audio/mp4" else "video/mp4"
++                path.endsWith(".ts") -> "video/mp2t"
++                path.endsWith(".aac") -> "audio/aac"
++                path.endsWith(".mp3") || root.host.endsWith(".sndcdn.com", true) -> "audio/mpeg"
++                else -> throw IOException("Unrecognized playlist format")
++            }
++            return MediaSegments(files, mime)
++        }
++
++        fun readLimited(stream: InputStream, limit: Int): ByteArray {
++            val bytes = ByteArrayOutputStream()
++            val buffer = ByteArray(32768)
++            while (true) {
++                val n = stream.read(buffer)
++                if (n == -1) break
++                if (n <= 0 || bytes.size() + n > limit) throw IOException("Invalid media length")
++                bytes.write(buffer, 0, n)
++            }
++            if (bytes.size() == 0) throw IOException("Empty response")
++            return bytes.toByteArray()
++        }
++    }
++
++    /** Strip ID3 and the MP3 seek table describing only the current part. */
++    private fun audioOffset(data: ByteArray): Int {
++        fun byte(i: Int) = data[i].toInt() and 255
++        var start = 0
++        if (data.size >= 10 && String(data, 0, 3, Charsets.US_ASCII) == "ID3") {
++            var length = 0
++            for (i in 6..9) {
++                if (byte(i) > 127) throw IOException("Invalid ID3 length")
++                length = length * 128 + byte(i)
++            }
++            start = 10 + length + if (byte(3) == 4 && byte(5) and 16 != 0) 10 else 0
++        }
++        fun sync(at: Int) = at + 4 <= data.size && byte(at) == 255 && byte(at + 1) and 224 == 224
++        if (!sync(start)) throw IOException("Missing audio frame")
++        if (mime != "audio/mpeg") return start
++        val version = (byte(start + 1) shr 3) and 3
++        val layer = (byte(start + 1) shr 1) and 3
++        if (version == 1 || layer != 1) throw IOException("Expected MP3")
++        val mono = (byte(start + 3) shr 6) == 3
++        val side = if (version == 3) { if (mono) 17 else 32 } else { if (mono) 9 else 17 }
++        val table = start + 4 + side + if (byte(start + 1) and 1 == 0) 2 else 0
++        if (table + 4 > data.size || String(data, table, 4, Charsets.US_ASCII) !in setOf("Xing","Info")) return start
++        val rates = if (version == 3) intArrayOf(0,32,40,48,56,64,80,96,112,128,160,192,224,256,320,0)
++                    else intArrayOf(0,8,16,24,32,40,48,56,64,80,96,112,128,144,160,0)
++        val info = byte(start + 2)
++        val rate = rates[info shr 4]
++        val frequency = intArrayOf(44100,48000,32000,0)[(info shr 2) and 3] shr
++            (if (version == 3) 0 else if (version == 2) 1 else 2)
++        if (rate == 0 || frequency == 0) throw IOException("Invalid MP3 table")
++        val offset = start + (if (version == 3) 144000 else 72000) * rate / frequency + ((info shr 1) and 1)
++        if (!sync(offset)) throw IOException("Truncated MP3")
++        return offset
++    }
++
++    fun stream(load: (URI) -> ByteArray) = object : InputStream() {
++        private var index = 0
++        private var part: ByteArrayInputStream? = null
++        private var closed = false
++        override fun close() { closed = true; part = null }
++        private fun next(): ByteArrayInputStream? {
++            if (closed) throw IOException("Closed")
++            part?.takeIf { it.available() > 0 }?.let { return it }
++            part = null
++            if (index >= files.size) return null
++            val data = load(files[index])
++            val magic = if (data.size >= 8) String(data, 4, 4, Charsets.US_ASCII) else ""
++            val valid = data.size in 8..MAX_PART && when (mime) {
++                "video/mp2t" -> data.size % 188 == 0 && data[0] == 0x47.toByte()
++                "audio/mpeg", "audio/aac" -> true
++                else -> if (index == 0) magic in setOf("ftyp", "moov") else magic in setOf("moof","styp","sidx","emsg")
++            }
++            if (!valid) throw IOException("Unexpected media segment")
++            index++
++            val offset = if (mime == "audio/mpeg" || mime == "audio/aac") audioOffset(data) else 0
++            return ByteArrayInputStream(data, offset, data.size - offset).also { part = it }
++        }
++        override fun read(): Int = next()?.read() ?: -1
++        override fun read(b: ByteArray, off: Int, len: Int): Int =
++            if (len == 0) 0 else next()?.read(b, off, len) ?: -1
++    }
++}

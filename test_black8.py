@@ -61,11 +61,11 @@ class ReleaseEightTest(unittest.TestCase):
                      'tab.id == selected.first', 'prefs.getBoolean("detectMedia", false)',
                      'uri.rawUserInfo != null', 'skipConfirmation = false', 'registerContentMessageHandler(engine, idle)'):
             self.assertIn(part, target)
-        self.assertLess(target.index('setAction('), target.index('ContentAction.UpdateDownloadAction'))
+        self.assertLess(target.index('chip.show('), target.index('ContentAction.UpdateDownloadAction'))
         self.assertNotIn('Cookie', target)
         self.assertNotIn('Log.', target)
 
     def test_version(self):
         gradle = (MAIN.parent.parent / 'build.gradle').read_text()
-        self.assertIn('versionCode 8', gradle)
-        self.assertIn('versionName "162.0.1-black.8"', gradle)
+        self.assertIn('versionCode 9', gradle)
+        self.assertIn('versionName "162.0.1-black.9"', gradle)

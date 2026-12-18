@@ -11,8 +11,12 @@ src="$FENIX_TREE/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browse
 # Package-separated fakes for Android and the GeckoView bridge.
 awk -v path="$work" '/^package / {file=path "/Fixture" (++n) ".kt"} {print >file}' <<'KT'
 package android.view
-class View(val context: Context = Context())
+open class View(val context: Context = Context())
 class Context {
+    val resources get() = this
+    val displayMetrics get() = this
+    val density = 1f
+    fun getString(label: Int) = "Save"
     val applicationContext get() = this
     val contentResolver = Unit
     var enabled = false
@@ -20,6 +24,68 @@ class Context {
     fun contains(k: String) = k == "detectMedia"
     fun getBoolean(k: String, fallback: Boolean) = if (contains(k)) enabled else fallback
     fun getString(label: Int, host: String) = "$label:$host"
+}
+object Gravity { const val CENTER_VERTICAL = 16; const val END = 8 }
+package android
+object R { object string { const val cancel=0 } }
+package mozilla.components.ui.icons
+object R { object drawable { const val mozac_ic_download_24=1 } }
+package android.graphics
+object Color { const val WHITE = -1 }
+package android.graphics.drawable
+class GradientDrawable {
+    companion object { const val OVAL = 1 }
+    var shape = 0
+    fun setColor(c:Int) {}
+    fun setStroke(width:Int,c:Int) {}
+}
+class InsetDrawable(val shape:GradientDrawable, val inset:Int)
+package android.widget
+import android.view.*
+class FrameLayout : View() {
+    var current:ImageButton? = null
+    class LayoutParams(val w:Int,val h:Int,val g:Int) { var marginEnd=0 }
+    fun removeView(v:ImageButton) { if (current === v) current=null }
+    fun addView(v:ImageButton, p:LayoutParams) {
+        check(current == null && p.w == 48 && p.h == 48)
+        current = v
+    }
+}
+class ImageButton(ctx:Context):View(ctx) {
+    var contentDescription = ""
+    var background: Any? = null
+    var elevation = 0f
+    var callback:Runnable? = null
+    var onClick:(()->Unit)? = null
+    fun click() { onClick?.invoke() }
+    fun postDelayed(r:Runnable,ms:Long) { check(ms==3000L); callback=r }
+    fun removeCallbacks(r:Runnable) { if (callback === r) callback=null }
+    fun setImageResource(id:Int) {}
+    fun setColorFilter(c:Int) {}
+    fun setPadding(a:Int,b:Int,c:Int,d:Int) {}
+    fun setOnClickListener(listener:(()->Unit)?) { onClick=listener }
+}
+object Toast {
+    const val LENGTH_SHORT=0
+    var errors = 0
+    fun makeText(c:Any,s:Int,d:Int) = this
+    fun show() { errors++ }
+}
+package androidx.appcompat.app
+class AlertDialog { var isShowing=true; fun dismiss() { isShowing=false } }
+package com.google.android.material.dialog
+import androidx.appcompat.app.AlertDialog
+class MaterialAlertDialogBuilder(c:Any) {
+    companion object { lateinit var select:(Int)->Unit; lateinit var labels:Array<String> }
+    val dialog = AlertDialog()
+    fun setTitle(id:Int) = this
+    fun setNegativeButton(id:Int,cb:Any?) = this
+    fun setItems(items:Array<String>,action:(Any,Int)->Unit):MaterialAlertDialogBuilder {
+        labels=items
+        select={i -> dialog.dismiss(); action(dialog,i)}
+        return this
+    }
+    fun show() = dialog
 }
 package androidx.lifecycle
 import kotlinx.coroutines.*
@@ -31,23 +97,17 @@ class Owner(val scope: CoroutineScope) { val lifecycle = Lifecycle() }
 val Owner.lifecycleScope get() = scope
 suspend fun Owner.repeatOnLifecycle(state: Lifecycle.State, block: suspend CoroutineScope.() -> Unit) =
     coroutineScope { block() }
-package com.google.android.material.snackbar
-class Snackbar(val text: String) {
-    companion object {
-        var current: Snackbar? = null
-        fun make(view: Any, text: String, duration: Int) = Snackbar(text)
-    }
-    lateinit var click: () -> Unit
-    fun setAction(label: Int, onClick: () -> Unit): Snackbar { click = onClick; return this }
-    fun show() { current = this }
-    fun dismiss() { if (current === this) current = null }
+package mozilla.components.feature.downloads
+object MediaPlaylist {
+    fun inspect(client: Any, address: String, audio: Boolean): String? =
+        if (address.contains("complete.m3u8")) "audio/mpeg" else null
 }
 package mozilla.components.browser.state.action
 import mozilla.components.browser.state.state.content.DownloadState
 object ContentAction { data class UpdateDownloadAction(val id: String, val item: DownloadState) }
 package mozilla.components.browser.state.state.content
 data class DownloadState(val url: String, val contentType: String, val directoryPath: String,
-    val sessionId: String, val skipConfirmation: Boolean)
+    val sessionId: String, val skipConfirmation: Boolean, val id: String, val fileName: String?)
 package mozilla.components.browser.state.selector
 val org.mozilla.fenix.browser.State.selectedTab get() = tab
 package mozilla.components.concept.engine
@@ -65,11 +125,16 @@ class BuiltInWebExtensionController(id: String, url: String, name: String) {
 package org.json
 class JSONObject(vararg entries: Pair<String, Any>) {
     val values = mapOf(*entries)
+    fun optJSONArray(k: String) = values[k] as? JSONArray
     fun optBoolean(k: String) = values[k] == true
     fun optString(k: String) = values[k] as? String ?: ""
 }
+class JSONArray(val rows: List<JSONObject>) {
+    fun length() = rows.size
+    fun optJSONObject(i: Int) = rows.getOrNull(i)
+}
 package org.mozilla.fenix
-object R { object string { const val black_media_audio = 1; const val black_media_video = 2; const val black_media_save = 3 } }
+object R { object string { const val black_media_audio = 1; const val black_media_video = 2; const val black_media_save = 3; const val black_media_silent = 4; const val black_media_unavailable = 5 } }
 package org.mozilla.fenix.ext
 val org.mozilla.fenix.browser.BaseBrowserFragment.requireComponents get() = components
 package org.mozilla.fenix.settings.downloads
@@ -77,7 +142,9 @@ class DownloadLocationManager(settings: Any, resolver: Any) { val defaultLocatio
 package org.mozilla.fenix.browser
 import android.view.View
 import androidx.lifecycle.*
-import com.google.android.material.snackbar.Snackbar
+import org.json.JSONArray
+import android.widget.*
+import com.google.android.material.dialog.MaterialAlertDialogBuilder as Picker
 import mozilla.components.concept.engine.EngineSession
 import mozilla.components.support.webextensions.BuiltInWebExtensionController as Bridge
 import mozilla.components.browser.state.action.ContentAction.UpdateDownloadAction
@@ -90,6 +157,7 @@ class BaseBrowserFragment(val viewLifecycleOwner: Owner) {
     val settings = Unit
     val store get() = this
     val engine = Unit
+    val client = Unit
     val stateFlow = MutableStateFlow(State(Tab()))
     val state get() = stateFlow.value
     val queue = mutableListOf<UpdateDownloadAction>()
@@ -102,7 +170,7 @@ data class Tab(val id: String = "current", val engineSession: EngineSession = En
     val engineState get() = this
 }
 fun main() = runBlocking {
-    val view = View()
+    val view = FrameLayout()
     val host = BaseBrowserFragment(Owner(this))
     val tab = host.state.tab!!
     suspend fun until(block: () -> Boolean) = withTimeout(3000L) { while (!block()) delay(1) }
@@ -122,30 +190,61 @@ fun main() = runBlocking {
         check(!send(url))
     }
     check(send(audio))
-    val pending = Snackbar.current!!
-    check(pending.text == "1:cdn.example.org" && host.queue.isEmpty())
+    val first = view.current!!
+    first.callback!!.run()
+    check(view.current == null && first.onClick == null)
+    check(send(audio))
+    val pending = view.current!!
+    check(pending.contentDescription == "Save · 1:cdn.example.org · mp3" && host.queue.isEmpty())
     host.stateFlow.value = State(tab.copy(private = true))
     pending.click()
-    until { Snackbar.current == null }
+    until { view.current == null }
     check(!send(audio) && host.queue.isEmpty())
     host.stateFlow.value = State(tab)
     until { send(audio) }
     view.context.enabled = false
-    Snackbar.current!!.click()
+    view.current!!.click()
     check(host.queue.isEmpty() && !send(audio))
     view.context.enabled = true
     check(send(audio))
-    Snackbar.current!!.click()
+    view.current!!.click()
     until { host.queue.isNotEmpty() }
     val action = host.queue.single()
     check(action.id == tab.id && action.item.contentType == "audio/mpeg" && action.item.url == audio)
     check(!action.item.skipConfirmation && action.item.directoryPath == "selected-directory")
+    check(action.item.id.startsWith("fb9-media-"))
+    check(send("https://cdn.example.org/blocked.m3u8"))
+    view.current!!.click()
+    Picker.select(0)
+    until { Toast.errors == 1 }
+    check(host.queue.size == 1)
+    check(send("https://cdn.example.org/complete.m3u8"))
+    view.current!!.click()
+    Picker.select(0)
+    until { host.queue.size == 2 }
+    check(host.queue.last().item.id.startsWith("fb9-hls-"))
+    check(host.queue.last().item.fileName!!.endsWith(".mp3"))
+    val other = JSONObject("url" to "https://cdn.example.org/resource?mime=video%2Fmp4",
+        "type" to "video/mp4", "separate" to true)
+    val multi = JSONObject("page" to page,"url" to audio,"audio" to true,
+        "alternatives" to JSONArray(listOf(other)))
+    check(Bridge.handler!!.onMessage(multi,tab.engineSession) == true)
+    view.current!!.click()
+    check(Picker.labels.last().startsWith("4:"))
+    Picker.select(1)
+    until { host.queue.size == 3 }
+    check(host.queue.last().item.contentType == "video/mp4")
+    val stale = Picker.select
+    Bridge.handler!!.onMessage(JSONObject("page" to page,"clear" to true),tab.engineSession)
+    stale(1)
+    delay(25)
+    check(host.queue.size == 3 && view.current == null)
     host.stateFlow.value = State(null)
-    until { Snackbar.current == null }
+    until { view.current == null }
     check(!send(audio))
     coroutineContext.cancelChildren()
     println("Media bridge verified with simulated lifecycle, stale recipient, privacy, click and download queue")
 }
 KT
-java -Xmx420m -cp "$compiler:$classes/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -cp "$cp" -d "$work/bin" "$src" "$work"/*.kt
-java -cp "$cp:$work/bin" org.mozilla.fenix.browser.Fixture14Kt
+java -Xmx420m -cp "$compiler:$classes/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -cp "$cp" -d "$work/bin" "$src" "$(dirname "$src")/MediaChip.kt" "$work"/*.kt
+java -cp "$cp:$work/bin" org.mozilla.fenix.browser.Fixture21Kt

@@ -1,0 +1,444 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index ae280af..ea8cc66 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -53,8 +53,8 @@ android {
+         applicationId "com.firefoxblack.browser.stable"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+-        versionCode 8
+-        versionName "162.0.1-black.8"
++        versionCode 9
++        versionName "162.0.1-black.9"
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         testInstrumentationRunnerArguments clearPackageData: 'true'
+diff --git a/mobile/android/fenix/app/src/main/assets/extensions/blackmedia/manifest.json b/mobile/android/fenix/app/src/main/assets/extensions/blackmedia/manifest.json
+index 31cdd73..79324df 100644
+--- a/mobile/android/fenix/app/src/main/assets/extensions/blackmedia/manifest.json
++++ b/mobile/android/fenix/app/src/main/assets/extensions/blackmedia/manifest.json
+@@ -1,7 +1,7 @@
+ {
+   "manifest_version": 2,
+   "name": "Playing media",
+-  "version": "1.0.0",
++  "version": "2.0.0",
+   "browser_specific_settings": { "gecko": { "id": "playing-media@firefoxblack.local" } },
+   "content_scripts": [
+     {
+diff --git a/mobile/android/fenix/app/src/main/assets/extensions/blackmedia/playing.js b/mobile/android/fenix/app/src/main/assets/extensions/blackmedia/playing.js
+index fe524fe..6ead52f 100644
+--- a/mobile/android/fenix/app/src/main/assets/extensions/blackmedia/playing.js
++++ b/mobile/android/fenix/app/src/main/assets/extensions/blackmedia/playing.js
+@@ -1,32 +1,125 @@
+-// Only inspect the media element that actually starts playing. No request interception.
++// Only use resource names visible to the active page. No webRequest or injected page code.
+ (() => {
+   "use strict";
+-  const recent = new WeakMap();
+-  const port = "blackPlayingMedia";
+-  const direct = /\.(mp4|m4v|webm|mov|ogv|mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i;
+-  document.addEventListener("playing", async event => {
+-    const element = event.target;
+-    if (!event.isTrusted || !(element instanceof HTMLMediaElement) ||
+-        document.hidden || !element.isConnected || element.paused || element.mediaKeys ||
+-        element.srcObject || !element.currentSrc || element.currentSrc.length > 8192) return;
++  const send = data => browser.runtime.sendNativeMessage("blackPlayingMedia", data);
++  const domain = (host, suffix) => host === suffix || host.endsWith("." + suffix);
++  const page = () => location.href.split("#")[0];
++  const track = () => globalThis.navigator?.mediaSession?.metadata?.title || "";
++  const soundPage = () => domain(new URL(page()).hostname, "soundcloud.com");
++  const recent = new WeakMap(), blocked = new WeakSet();
++  const protectedMedia = el => el && (el.mediaKeys || el.srcObject || blocked.has(el));
++  let generation = 0, detachedOffer = "";
++
++  function candidate(raw, audio, hint = "", fromTiming = false) {
++    if (!raw || raw.length > 8192) return null;
++    const url = new URL(raw);
++    if (url.protocol !== "https:" || url.username || url.password) return null;
++    const host = new URL(page()).hostname;
++    const google = domain(url.hostname, "googlevideo.com") && url.pathname === "/videoplayback";
++    const sound = domain(url.hostname, "sndcdn.com");
++    const playlist = /\.m3u8$/i.test(url.pathname);
++    if (fromTiming) {
++      if (google && !(domain(host,"youtube.com") || domain(host,"youtube-nocookie.com"))) return null;
++      if (sound && !soundPage()) return null;
++      if (!google && !sound && (url.origin !== new URL(page()).origin || !playlist)) return null;
++      if (sound && !playlist && (!/\.(mp3|m4a|ogg|opus)$/i.test(url.pathname) ||
++          /\/(?:segments?|\d+\/\d+)\//i.test(url.pathname))) return null;
++    }
++    const query = url.searchParams;
++    if (["drm","drm_family","sabr","sq"].some(key => query.has(key)) ||
++        query.get("source") === "yt_live_broadcast") return null;
++    if (google && query.has("range")) {
++      if ((query.get("sparams") + "," + query.get("lsparams")).split(",").includes("range") ||
++          !/^\d+-\d*$/.test(query.get("range"))) return null;
++      url.search = url.search.slice(1).split("&").filter(x => !x.startsWith("range=")).join("&");
++    }
++    const type = (query.get("mime") || hint).split(";")[0].trim().toLowerCase();
++    const known = /^(audio\/(mpeg|mp4|aac|ogg|webm|wav|flac)|video\/(mp4|webm|ogg|quicktime))$/.test(type);
++    const suffix = /\.(mp4|m4v|webm|mov|ogv|mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i.test(url.pathname);
++    if (!suffix && !playlist && !known) return null;
++    if (playlist && query.has("live")) return null;
++    url.hash = "";
++    const isAudio = known ? type.startsWith("audio/") :
++      (audio || sound || /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i.test(url.pathname));
++    const separate = google && !isAudio && !["18","22","37","38","43"].includes(query.get("itag"));
++    return {url: url.href, audio: isAudio, type: known ? type : "", separate};
++  }
++
++  function timing(audio) {
++    const perf = globalThis.performance;
++    if (!perf?.getEntriesByType) return [];
++    const items = new Map();
++    for (const row of perf.getEntriesByType("resource").slice(-128).reverse()) {
++      if (perf.now() - (row.responseEnd || row.startTime) > 20000 ||
++          !["xmlhttprequest","fetch","audio","video","other"].includes(row.initiatorType)) continue;
++      try {
++        const item = candidate(row.name, audio, "", true);
++        if (!item) continue;
++        const key = item.audio ? "audio" : item.separate ? "silent" : "video";
++        if (!items.has(key)) items.set(key, item);
++      } catch {}
++    }
++    return [...items.values()].sort((a,b) => Number(a.separate) - Number(b.separate));
++  }
++
++  async function offer(el) {
++    if (document.hidden || (el && (el.paused || protectedMedia(el) || !el.currentSrc))) return;
++    const start = page(), src = el?.currentSrc, title = track();
++    const same = () => !document.hidden && page() === start && (!el ||
++      (el.currentSrc === src && !el.paused && !protectedMedia(el) && (el.isConnected || soundPage())));
++    if (!same()) return;
++    const prior = el && recent.get(el);
++    if (prior && prior.src === src && prior.page === start && prior.track === title &&
++        Date.now() - prior.time < 4000) return;
++    if (!el && detachedOffer === start + title) return;
++    const run = ++generation;
+     try {
+-      const file = new URL(element.currentSrc);
+-      if (file.protocol !== "https:" || file.username || file.password ||
+-          !direct.test(file.pathname)) return;
+-      const previous = recent.get(element);
+-      if (previous && previous.src === file.href && Date.now() - previous.time < 10000) return;
+-      const page = location.href.split("#")[0];
+-      // A paused, private, background or disabled browser has no active handler.
+-      if (await browser.runtime.sendNativeMessage(port, { check: true }) !== true) return;
+-      if (element.currentSrc !== file.href || element.paused || !element.isConnected ||
+-          element.mediaKeys || document.hidden || page !== location.href.split("#")[0]) return;
+-      recent.set(element, { src: file.href, time: Date.now() });
+-      file.hash = "";
+-      await browser.runtime.sendNativeMessage(port, {
+-        page, url: file.href, audio: element.localName === "audio"
+-      });
+-    } catch {
+-      // An inactive session intentionally has no receiver.
++      if (await send({check:true}) !== true || !same() || run !== generation) return;
++      const audio = !el || el.localName === "audio";
++      const source = el?.querySelectorAll ? [...el.querySelectorAll("source")].find(x => x.src === src) : null;
++      const direct = candidate(src, audio, source?.type || el?.getAttribute?.("type") || "");
++      let choices = direct ? [direct] : [];
++      if (!direct && (!el || src.startsWith("blob:") || src.startsWith("https:"))) {
++        for (const delay of [0, 600, 1500]) {
++          if (delay) await new Promise(resolve => setTimeout(resolve, delay));
++          if (!same() || run !== generation) return;
++          choices = timing(audio);
++          if (choices.length || !globalThis.performance?.getEntriesByType) break;
++        }
++      }
++      if (!choices.length || !same() || run !== generation) return;
++      if (el) recent.set(el,{src, page:start, track:title, time:Date.now()});
++      detachedOffer = start + title;
++      await send({page:start, ...choices[0], alternatives:choices.slice(1)});
++    } catch {}
++  }
++
++  document.addEventListener("encrypted", e => {
++    if (e.isTrusted && e.target instanceof HTMLMediaElement) {
++      blocked.add(e.target);
++      generation++;
++      send({page:page(), clear:true}).catch(() => {});
+     }
+   }, true);
++  document.addEventListener("playing", e => {
++    if (e.isTrusted && e.target instanceof HTMLMediaElement) return offer(e.target);
++  }, true);
++  const scan = () => {
++    if (document.hidden) return;
++    const players = [...document.querySelectorAll("video,audio")];
++    const current = players.find(el => !el.paused && el.currentSrc);
++    if (current) { offer(current); return; }
++    if (soundPage() && !players.some(protectedMedia) &&
++        globalThis.navigator?.mediaSession?.playbackState === "playing") offer(null);
++  };
++  document.addEventListener("visibilitychange", scan);
++  window.addEventListener("pageshow", scan);
++  if (soundPage() && globalThis.PerformanceObserver) {
++    let timer;
++    new PerformanceObserver(list => {
++      if (document.hidden || !list.getEntries().some(x => /\.sndcdn\.com\/.*\.(m3u8|mp3|m4a)(\?|$)/i.test(x.name))) return;
++      clearTimeout(timer);
++      timer = setTimeout(scan, 800);
++    }).observe({entryTypes:["resource"]});
++  }
+ })();
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browser/MediaChip.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browser/MediaChip.kt
+new file mode 100644
+index 0000000..5f5a65c
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browser/MediaChip.kt
+@@ -0,0 +1,75 @@
++package org.mozilla.fenix.browser
++
++import android.graphics.Color
++import android.graphics.drawable.GradientDrawable
++import android.graphics.drawable.InsetDrawable
++import android.view.Gravity
++import android.view.View
++import android.widget.FrameLayout
++import android.widget.ImageButton
++import android.widget.Toast
++import androidx.appcompat.app.AlertDialog
++import com.google.android.material.dialog.MaterialAlertDialogBuilder
++import mozilla.components.ui.icons.R as iconsR
++import org.mozilla.fenix.R
++
++/** One transient control. Keep the 48dp touch target while drawing a smaller disc. */
++internal class MediaChip(private val view: View) {
++    private val context = view.context
++    private val parent = view as? FrameLayout
++    private var button: ImageButton? = null
++    private var chooser: AlertDialog? = null
++    private val expire = Runnable { removeButton() }
++
++    private fun dp(value: Int) = (value * context.resources.displayMetrics.density + 0.5f).toInt()
++
++    private fun removeButton() {
++        button?.let {
++            it.removeCallbacks(expire)
++            it.setOnClickListener(null)
++            parent?.removeView(it)
++        }
++        button = null
++    }
++
++    fun dismiss() {
++        removeButton()
++        chooser?.dismiss()
++        chooser = null
++    }
++
++    fun unsupported() = Toast.makeText(context, R.string.black_media_unavailable, Toast.LENGTH_SHORT).show()
++
++    fun show(labels: List<String>, choose: Boolean, action: (Int) -> Unit) {
++        val container = parent ?: return
++        if (chooser?.isShowing == true) return
++        removeButton()
++        val icon = ImageButton(context).apply {
++            setImageResource(iconsR.drawable.mozac_ic_download_24)
++            setColorFilter(Color.WHITE)
++            contentDescription = context.getString(R.string.black_media_save) + " · " + labels.first()
++            background = InsetDrawable(GradientDrawable().apply {
++                shape = GradientDrawable.OVAL
++                setColor(0xDB111111.toInt())
++                setStroke(dp(1), 0x88FFFFFF.toInt())
++            }, dp(7))
++            setPadding(dp(13), dp(13), dp(13), dp(13))
++            elevation = dp(6).toFloat()
++            setOnClickListener {
++                removeButton()
++                if (choose || labels.size > 1) {
++                    chooser = MaterialAlertDialogBuilder(context)
++                        .setTitle(R.string.black_media_save)
++                        .setItems(labels.toTypedArray()) { _, index -> action(index) }
++                        .setNegativeButton(android.R.string.cancel, null)
++                        .show()
++                } else action(0)
++            }
++        }
++        button = icon
++        container.addView(icon, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER_VERTICAL or Gravity.END).apply {
++            marginEnd = dp(8)
++        })
++        icon.postDelayed(expire, 3000L)
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browser/PlayingMedia.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browser/PlayingMedia.kt
+index 1e76cad..35125ff 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browser/PlayingMedia.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browser/PlayingMedia.kt
+@@ -4,7 +4,8 @@ import android.view.View
+ import androidx.lifecycle.Lifecycle
+ import androidx.lifecycle.lifecycleScope
+ import androidx.lifecycle.repeatOnLifecycle
+-import com.google.android.material.snackbar.Snackbar
++import java.util.UUID
++import mozilla.components.feature.downloads.MediaPlaylist
+ import java.net.URI
+ import kotlinx.coroutines.CompletableDeferred
+ import kotlinx.coroutines.Dispatchers
+@@ -37,6 +38,38 @@ internal object PlayingMedia {
+         "oga" to "audio/ogg", "opus" to "audio/ogg", "wav" to "audio/wav", "flac" to "audio/flac",
+     )
+ 
++    private data class FileChoice(
++        val url: String, val domain: String, val type: String?, val audio: Boolean, val separate: Boolean,
++    )
++
++    private fun choice(item: JSONObject): FileChoice? {
++        val url = item.optString("url")
++        if (url.length !in 1..8192) return null
++        val uri = runCatching { URI(url) }.getOrNull() ?: return null
++        val domain = uri.host ?: return null
++        if (uri.scheme != "https" || uri.rawUserInfo != null || uri.fragment != null) return null
++        val audio = item.optBoolean("audio")
++        val ext = uri.rawPath.substringAfterLast('.', "").lowercase()
++        val declared = item.optString("type")
++        val type = when {
++            ext == "m3u8" -> null
++            audio && ext == "mp4" -> "audio/mp4"
++            audio && ext == "webm" -> "audio/webm"
++            types.containsKey(ext) -> types[ext]
++            declared in types.values || declared == "audio/webm" -> declared
++            else -> return null
++        }
++        return FileChoice(url, domain, type, audio, item.optBoolean("separate"))
++    }
++
++    private fun extension(type: String) = when (type) {
++        "audio/mp4" -> "m4a"
++        "audio/mpeg" -> "mp3"
++        "video/quicktime" -> "mov"
++        "video/mp2t" -> "ts"
++        else -> type.substringAfter('/')
++    }
++
+     fun bind(host: BaseBrowserFragment, view: View) {
+         val owner = host.viewLifecycleOwner
+         val components = host.requireComponents
+@@ -64,7 +97,8 @@ internal object PlayingMedia {
+                     val engine = selected?.second ?: return@collectLatest
+                     val page = selected.third
+                     if (!page.startsWith("https://")) return@collectLatest
+-                    var bar: Snackbar? = null
++                    val chip = MediaChip(view)
++                    var epoch = 0
+                     fun active(): Boolean {
+                         val tab = store.state.selectedTab ?: return false
+                         return owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+@@ -77,35 +111,53 @@ internal object PlayingMedia {
+                             if (source !== engine || message !is JSONObject || !active()) return false
+                             if (message.optBoolean("check")) return true
+                             if (message.optString("page") != page) return false
+-                            val url = message.optString("url")
+-                            if (url.length !in 1..8192) return false
+-                            val uri = runCatching { URI(url) }.getOrNull() ?: return false
+-                            val domain = uri.host ?: return false
+-                            if (uri.scheme != "https" || uri.rawUserInfo != null || uri.fragment != null) return false
+-                            val ext = uri.rawPath.substringAfterLast('.', "").lowercase()
+-                            var type = types[ext] ?: return false
+-                            if (message.optBoolean("audio")) {
+-                                if (ext == "mp4") type = "audio/mp4"
+-                                if (ext == "webm") type = "audio/webm"
++                            if (message.optBoolean("clear")) {
++                                epoch++
++                                chip.dismiss()
++                                return true
++                            }
++                            val files = mutableListOf(choice(message) ?: return false)
++                            val extra = message.optJSONArray("alternatives")
++                            if (extra != null) {
++                                for (i in 0 until minOf(extra.length(), 2)) {
++                                    val item = extra.optJSONObject(i)?.let { choice(it) } ?: continue
++                                    if (files.none { it.url == item.url }) files.add(item)
++                                }
+                             }
+-                            val label = if (type.startsWith("audio/")) R.string.black_media_audio else R.string.black_media_video
+-                            val text = view.context.getString(label, domain)
+-                            bar?.dismiss()
+-                            bar = Snackbar.make(view, text, 12000).setAction(R.string.black_media_save) {
+-                                if (!active()) return@setAction
+-                                owner.lifecycleScope.launch {
+-                                    val directory = withContext(Dispatchers.IO) {
+-                                        DownloadLocationManager(components.settings, app.contentResolver).defaultLocation
++                            val labels = files.map {
++                                val label = when {
++                                    it.separate -> R.string.black_media_silent
++                                    it.audio -> R.string.black_media_audio
++                                    else -> R.string.black_media_video
++                                }
++                                view.context.getString(label, it.domain) + " · " + (it.type?.let(::extension) ?: "HLS")
++                            }
++                            val token = epoch
++                            chip.show(labels, files.first().separate || files.first().type == null) { index ->
++                                if (token != epoch || !active()) return@show
++                                val file = files[index]
++                                owner.lifecycleScope.launch request@{
++                                    val (directory, type) = withContext(Dispatchers.IO) {
++                                        val folder = DownloadLocationManager(components.settings, app.contentResolver).defaultLocation
++                                        folder to (file.type ?: MediaPlaylist.inspect(components.core.client, file.url, file.audio))
+                                     }
+-                                    if (active() && store.state.selectedTab?.content?.download == null) {
++                                    if (token != epoch || !active()) return@request
++                                    if (type == null) {
++                                        chip.unsupported()
++                                    } else if (store.state.selectedTab?.content?.download == null) {
++                                        val prefix = if (file.type == null) "fb9-hls-" else "fb9-media-"
++                                        val path = URI(file.url).rawPath
++                                        val name = if (file.type != null &&
++                                            path.substringAfterLast('.', "").lowercase() in types) null
++                                        else "media-${System.currentTimeMillis()}.${extension(type)}"
+                                         val download = DownloadState(
+-                                            url = url, contentType = type, directoryPath = directory,
+-                                            sessionId = selected.first, skipConfirmation = false,
++                                            url = file.url, fileName = name, contentType = type, directoryPath = directory,
++                                            id = prefix + UUID.randomUUID(), sessionId = selected.first, skipConfirmation = false,
+                                         )
+                                         store.dispatch(ContentAction.UpdateDownloadAction(selected.first, download))
+                                     }
+                                 }
+-                            }.also { it.show() }
++                            }
+                             return true
+                         }
+                     }
+@@ -113,7 +165,8 @@ internal object PlayingMedia {
+                     try {
+                         awaitCancellation()
+                     } finally {
+-                        bar?.dismiss()
++                        epoch++
++                        chip.dismiss()
+                         controller.registerContentMessageHandler(engine, idle)
+                     }
+                 }
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index c963e8c..ec500f4 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -91,7 +91,9 @@
+     <string name="black_vpn_region">سرویس VPN داخلی موزیلا در این منطقه در دسترس نیست.</string>
+     <string name="black_vpn_unavailable">VPN داخلی در پیکربندی فعلی در دسترس نیست.</string>
+     <string name="black_media">تشخیص رسانه در حال پخش</string>
+-    <string name="black_media_note">برای فایل مستقیم صدا و ویدیو در تب عادی HTTPS گزینهٔ دانلود نشان می‌دهد. پس از فعال‌سازی، صفحات باز را دوباره بارگیری کنید. پخش محافظت‌شده و چندقطعه‌ای پشتیبانی نمی‌شود.</string>
++    <string name="black_media_note">هنگام پخش رسانهٔ سازگار در تب عادی HTTPS، آیکون دانلود ۳ ثانیه نمایش داده می‌شود. برای انتخاب فایل روی آن بزنید. پس از فعال‌سازی، صفحات باز را دوباره بارگیری کنید. پخش زنده و محافظت‌شده پشتیبانی نمی‌شود.</string>
++    <string name="black_media_silent">تصویر بدون صدا · %1$s</string>
++    <string name="black_media_unavailable">این فهرست پخش محافظت‌شده، ناقص یا خارج از دسترس است.</string>
+     <string name="black_media_video">ویدیو · %1$s</string>
+     <string name="black_media_audio">صدا · %1$s</string>
+     <string name="black_media_save">دانلود</string>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index 30383c1..1eb7749 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -91,7 +91,9 @@
+     <string name="black_vpn_region">The built-in Mozilla VPN is unavailable in this region.</string>
+     <string name="black_vpn_unavailable">The built-in VPN is currently unavailable for this configuration.</string>
+     <string name="black_media">Detect playing media</string>
+-    <string name="black_media_note">Offers a download for direct audio and video files on HTTPS pages in normal tabs. Reload open pages after enabling. Excludes protected and segmented streams.</string>
++    <string name="black_media_note">Shows a download icon for 3 seconds on compatible HTTPS audio and video. Tap to choose a file. Reload open pages after enabling. Protected and live streams are excluded.</string>
++    <string name="black_media_silent">Video without audio · %1$s</string>
++    <string name="black_media_unavailable">This playlist is protected, incomplete or unavailable.</string>
+     <string name="black_media_video">Video · %1$s</string>
+     <string name="black_media_audio">Audio · %1$s</string>
+     <string name="black_media_save">Download</string>
