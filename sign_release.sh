@@ -17,7 +17,7 @@ python3 "$root/compact_apk.py" "$src" "$work/compressed.apk"
 "$tools/zipalign" -P 16 -f 4 "$work/compressed.apk" "$work/aligned.apk"
 "$tools/apksigner" sign --ks "$KEYSTORE" --ks-type PKCS12 \
   --ks-key-alias "${KEY_ALIAS:-firefox-release}" \
-  --ks-pass "file:$STORE_PASSWORD_FILE" --key-pass "file:$STORE_PASSWORD_FILE" \
+  --ks-pass "file:$STORE_PASSWORD_FILE" \
   --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
   --v4-signing-enabled false --out "$work/signed.apk" "$work/aligned.apk"
 python3 "$root/compact_apk.py" --compare "$src" "$work/signed.apk"
