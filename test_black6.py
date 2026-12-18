@@ -19,10 +19,10 @@ class BlackSixTest(unittest.TestCase):
         self.assertIn("listView.itemAnimator = null", (JAVA / "settings/SettingsFragment.kt").read_text())
 
     def test_list(self):
-        src = (JAVA / "home/topsites/TopSites.kt").read_text().split("if (mode?.list == true)", 1)[1]
-        for part in ("LazyColumn(", "heightIn(min = 48.dp)", "TopSiteFavicon(", "22.dp", "PinnedOrder.move("):
+        src = (JAVA / "home/topsites/ShortcutBoard.kt").read_text()
+        for part in ("LazyVerticalGrid(", "GridCells.Fixed(1)", "heightIn(min = 48.dp)", "TopSiteFavicon(", "22.dp", "PinnedOrder.move("):
             self.assertIn(part, src)
-        self.assertLess(src.index("if (expanded && !arranging)"), src.index("getMenuItems("))
+        self.assertLess(src.index("if (expanded && mode == BoardMode.OPEN)"), src.index("menu(site)"))
         for lang in ("values", "values-fa"):
             xml = ElementTree.parse(MAIN / "res" / lang / "black.xml")
             for key in ("order", "done", "move_up", "move_down", "reset_order", "order_pick", "order_drop"):

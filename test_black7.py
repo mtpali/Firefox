@@ -25,7 +25,7 @@ class ReleaseTests(unittest.TestCase):
         ui = JAVA / "home/ui"
         header = (ui / "HomepageHeader.kt").read_text()
         page = (ui / "Homepage.kt").read_text()
-        controls = (JAVA / "home/topsites/TopSites.kt").read_text()
+        controls = (JAVA / "home/topsites/ShortcutBoard.kt").read_text()
         self.assertNotIn("static500", header)
         self.assertIn("if (!showButtons) return", header)
         self.assertIn("if (!inlinePrivate)", page)
@@ -34,8 +34,8 @@ class ReleaseTests(unittest.TestCase):
                           "!state.middleSearchState.isShown", "value?.list == true"):
             self.assertIn(condition, page.split("val inlinePrivate =")[1].split("if (!inlinePrivate)")[0])
         self.assertIn("PrivateBrowsingButton(", page)
-        self.assertEqual(1, controls.count("shortcutAction?.invoke()"))
-        self.assertLess(controls.index("shortcutAction?.invoke()"), controls.index("LazyColumn("))
+        self.assertEqual(1, controls.count("action?.invoke()"))
+        self.assertLess(controls.index("action?.invoke()"), controls.index("LazyVerticalGrid("))
 
     def test_release_identity(self):
         gradle = (MAIN.parent.parent / "build.gradle").read_text()

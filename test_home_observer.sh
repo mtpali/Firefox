@@ -41,8 +41,8 @@ fun main() = runBlocking {
                 true
             }
             "getString" -> {
-                check(args[0] == "home.pinOrder")
-                encoded.get()
+                check(args[0] == "home.pinOrder" || args[0] == "home.shortcutShelf.v1")
+                if (args[0] == "home.pinOrder") encoded.get() else null
             }
             else -> error(method.name)
         }
@@ -77,5 +77,5 @@ fun main() = runBlocking {
 }
 KOTLIN
 model="$FENIX_TREE/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/TopSite.kt"
-java -Xmx512m -cp "$compiler:$classes/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -cp "$cp" -d "$work" "$model" "$src/PinnedOrder.kt" "$src/BlackHome.kt" "$work/ColdRead.kt"
+java -Xmx512m -cp "$compiler:$classes/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -cp "$cp" -d "$work" "$model" "$src/PinnedOrder.kt" "$src/BlackHome.kt" "$src/ShortcutShelf.kt" "$src/../../settings/ShortcutArchive.kt" "$work/ColdRead.kt"
 java -cp "$cp:$work" org.mozilla.fenix.home.topsites.ColdReadKt
