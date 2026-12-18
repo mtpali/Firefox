@@ -31,6 +31,18 @@ fun main() {
     check(runCatching { changed.category(null, "  ") }.isFailure)
     check(runCatching { PinOptions(mode = OpenMode.CUSTOM, agent = "header\nfoo") }.isFailure)
     check(runCatching { ShortcutShelf.decode("not base64!") }.isFailure)
+    val custom = changed.category("", "متفرقه")
+    check(custom.pins == changed.pins && custom.closed == changed.closed && custom.groups == changed.groups)
+    check(custom.ungroupedTitle == "متفرقه")
+    check(custom.category("", "") == changed)
+    check(custom.toggle("").category("", "آزمایش").closed.contains(""))
+    check(ShortcutShelf.decode(custom.encode()) == custom)
+    check(java.util.Base64.getDecoder().decode(changed.encode())[3].toInt() == 1)
+    check(java.util.Base64.getDecoder().decode(custom.encode())[3].toInt() == 2)
+    check(runCatching { custom.category(null, "متفرقه") }.isFailure)
+    check(runCatching { custom.category("", "Tests") }.isFailure)
+    check(runCatching { custom.category("", "  ") }.isFailure)
+    check(runCatching { custom.category("", "a".repeat(129)) }.isFailure)
     val pass = "SyntheticTestKey11".toCharArray()
     val links = ids.map { "آزمایش $it" to "https://example.test/$it?x=1#book" }
     val backup = ShelfBackup(links, ids, changed, true, ids.reversed())
@@ -40,6 +52,14 @@ fun main() {
     check(ShelfBackup.decode(legacy.inputStream(), pass) == ShelfBackup(links))
     val target = ids.map { it + 9000L }
     val local = old.category(null, "Local").move(setOf(44L), "Local")
+    val customBackup = backup.copy(shelf = custom)
+    val recovered = ShelfBackup.decode(customBackup.encode(pass).inputStream(), pass)
+    check(recovered == customBackup)
+    val named = local.category("", "Other")
+    check(recovered.merge(named, target).first.ungroupedTitle == "متفرقه")
+    check(recovered.merge(named.category(null, "متفرقه"), target).first.ungroupedTitle == "Other")
+    check(recovered.merge(local.category(null, "متفرقه"), target).first.ungroupedTitle.isEmpty())
+    check(backup.merge(named, target).first.ungroupedTitle == "Other")
     val (merged, order) = backup.merge(local, target)
     check(merged[44L].group == "Local" && merged[9007L] == changed[7L])
     check(merged[9010L].mode == OpenMode.APP && order == target.reversed())
@@ -60,7 +80,7 @@ fun main() {
     }
     check(!inAppScope(start, start, "https://other.example/"))
     check(!sameWebOrigin("javascript:void(0)", start))
-    println("Passed: 500 pins, 300-pin move, Persian groups, rename/remove, flags, order, v10 links, encrypted v11 merge, wrong password, tampering, empty groups and web origin/scope.")
+    println("Passed: 500 pins, 300-pin move, Persian groups, rename/remove, flags, order, v10 links, encrypted v11/v12 merge, fallback rename/reset and collisions, wrong password, tampering, empty groups and web origin/scope.")
 }
 KT
 java -Xmx416m -cp "$compiler:$classes/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -cp "$cp" -d "$work" "$work/Check.kt" "$base/home/topsites/ShortcutShelf.kt" "$base/settings/ShortcutArchive.kt"

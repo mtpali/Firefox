@@ -1,0 +1,792 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index 0e3c4c3..ff843b7 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -53,8 +53,8 @@ android {
+         applicationId "com.firefoxblack.browser.stable"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+-        versionCode 11
+-        versionName "162.0.1-black.11"
++        versionCode 12
++        versionName "162.0.1-black.12"
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         testInstrumentationRunnerArguments clearPackageData: 'true'
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/toolbar/HomeToolbarComposable.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/toolbar/HomeToolbarComposable.kt
+index 99a74bf..67944e3 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/toolbar/HomeToolbarComposable.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/toolbar/HomeToolbarComposable.kt
+@@ -11,6 +11,7 @@ import androidx.annotation.VisibleForTesting
+ import androidx.compose.animation.AnimatedVisibility
+ import androidx.compose.animation.core.Easing
+ import androidx.compose.animation.core.tween
++import androidx.compose.animation.EnterTransition
+ import androidx.compose.animation.fadeIn
+ import androidx.compose.animation.fadeOut
+ import androidx.compose.foundation.layout.Box
+@@ -123,7 +124,7 @@ internal class HomeToolbarComposable(
+ 
+         FirefoxTheme {
+             MaterialTheme(colorScheme = toolbarColors(isSearching = isSearchActive)) {
+-                ToolbarContent(wallpaperTextColor = wallpaperTextColor)
++                ToolbarContent(wallpaperTextColor, isSearchActive || isSearching)
+             }
+         }
+     }
+@@ -150,7 +151,7 @@ internal class HomeToolbarComposable(
+     }
+ 
+     @Composable
+-    private fun ToolbarContent(wallpaperTextColor: Color?) {
++    private fun ToolbarContent(wallpaperTextColor: Color?, isSearchActive: Boolean) {
+         val shouldUseBottomToolbar = remember { settings.shouldUseBottomToolbar }
+         val shouldShowTabStrip = remember {
+             if (shouldUseBottomToolbar) {
+@@ -159,7 +160,6 @@ internal class HomeToolbarComposable(
+                 settings.shouldShowTabStripAtTop
+             }
+         }
+-        val isSearchActive = appStore.observeAsComposableState { it.searchState.isSearchActive }.value
+         val isTabStripAtBottom =
+             remember { shouldUseBottomToolbar && settings.shouldShowTabStripAtBottom } && !isSearchActive
+ 
+@@ -175,11 +175,11 @@ internal class HomeToolbarComposable(
+             }
+ 
+             TopDividerColumn(showDivider = isTabStripAtBottom, modifier = Modifier.fillMaxWidth()) {
+-                if (shouldShowTabStrip) {
++                if (shouldShowTabStrip && !isSearchActive) {
+                     tabStripContent()
+                 }
+ 
+-                AddressBar(wallpaperTextColor = wallpaperTextColor)
++                AddressBar(wallpaperTextColor, isSearchActive)
+ 
+                 if (shouldUseBottomToolbar) {
+                     navigationBarContent?.invoke()
+@@ -193,17 +193,15 @@ internal class HomeToolbarComposable(
+     }
+ 
+     @Composable
+-    private fun ColumnScope.AddressBar(wallpaperTextColor: Color?) {
+-        val isAddressBarVisible = remember { addressBarVisibility }
+-
++    private fun ColumnScope.AddressBar(wallpaperTextColor: Color?, showInput: Boolean) {
+         Box {
+-            if (settings.isHomepageMiddleSearchEnabled) {
++            if (settings.isHomepageMiddleSearchEnabled && !showInput) {
+                 BrowserSimpleToolbar(toolbarStore, appStore)
+             }
+ 
+             this@AddressBar.AnimatedVisibility(
+-                visible = isAddressBarVisible.value || appStore.state.searchState.isSearchActive,
+-                enter =
++                visible = addressBarVisibility.value || showInput,
++                enter = if (showInput) EnterTransition.None else
+                     fadeIn(
+                         animationSpec =
+                             tween(
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShelfDialogs.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShelfDialogs.kt
+index c7d6ae2..e2922c5 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShelfDialogs.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShelfDialogs.kt
+@@ -20,25 +20,31 @@ import org.mozilla.fenix.R
+ 
+ @Composable
+ internal fun GroupEditor(shelf: ShortcutShelf, old: String?, dismiss: () -> Unit, saved: (String) -> Unit) {
+-    var name by remember(old) { mutableStateOf(old.orEmpty()) }
++    val fallback = stringResource(R.string.shelf_none)
++    val defaultTitle = shelf.ungroupedTitle.ifEmpty { fallback }
++    val ungrouped = old == ""
++    var name by remember(old) { mutableStateOf(if (ungrouped) defaultTitle else old.orEmpty()) }
+     var removing by remember { mutableStateOf(false) }
+     val trimmed = name.trim()
+-    val valid = ShortcutShelf.validName(trimmed) && (trimmed == old || trimmed !in shelf.groups)
++    val valid = ShortcutShelf.validName(trimmed) &&
++        (trimmed == old || trimmed !in shelf.groups) && (ungrouped || trimmed != defaultTitle || trimmed == old)
+     AlertDialog(
+         onDismissRequest = dismiss,
+         title = { Text(stringResource(if (removing) R.string.shelf_delete else if (old == null) R.string.shelf_new else R.string.shelf_edit)) },
+         text = {
+             if (removing) {
+-                Text(stringResource(R.string.shelf_remove))
++                Text(stringResource(R.string.shelf_remove, defaultTitle))
+             } else {
+-                Column {
++                Column(Modifier.verticalScroll(rememberScrollState())) {
+                     OutlinedTextField(
+                         value = name, onValueChange = { name = it }, singleLine = true,
+                         label = { Text(stringResource(R.string.shelf_name)) },
+                         isError = name.isNotEmpty() && !valid,
+                     )
+                     if (!valid && name.isNotEmpty()) Text(stringResource(R.string.shelf_invalid))
+-                    if (old != null) {
++                    if (ungrouped) {
++                        TextButton(onClick = { name = fallback }) { Text(stringResource(R.string.shelf_reset_title)) }
++                    } else if (old != null) {
+                         Row(verticalAlignment = Alignment.CenterVertically) {
+                             val i = shelf.groups.indexOf(old)
+                             OrderArrow(true, i > 0, MaterialTheme.colorScheme.onSurface) {
+@@ -58,7 +64,7 @@ internal fun GroupEditor(shelf: ShortcutShelf, old: String?, dismiss: () -> Unit
+         },
+         confirmButton = {
+             TextButton(enabled = removing || valid, onClick = {
+-                val value = if (removing) "" else trimmed
++                val value = if (removing || (ungrouped && trimmed == fallback)) "" else trimmed
+                 BlackHome.update { it.category(old, value) }
+                 saved(value)
+             }) { Text(stringResource(if (removing) R.string.shelf_delete else R.string.top_sites_edit_dialog_save)) }
+@@ -81,7 +87,7 @@ internal fun ChooseGroup(shelf: ShortcutShelf, dismiss: () -> Unit, choose: (Str
+             LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                 items(shelf.groups + "") { name ->
+                     Text(
+-                        name.ifEmpty { stringResource(R.string.shelf_none) },
++                        name.ifEmpty { shelf.ungroupedTitle.ifEmpty { stringResource(R.string.shelf_none) } },
+                         Modifier.fillMaxWidth().clickable { choose(name) }.padding(vertical = 14.dp),
+                     )
+                 }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutBoard.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutBoard.kt
+index 3213cc5..7ffc4ea 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutBoard.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutBoard.kt
+@@ -8,22 +8,41 @@ import androidx.compose.foundation.*
+ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+ import androidx.compose.foundation.layout.*
+ import androidx.compose.foundation.lazy.grid.*
++import androidx.compose.foundation.relocation.BringIntoViewRequester
++import androidx.compose.foundation.relocation.bringIntoViewRequester
+ import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.text.BasicTextField
++import androidx.compose.foundation.text.KeyboardActions
++import androidx.compose.foundation.text.KeyboardOptions
+ import androidx.compose.material3.*
+ import androidx.compose.runtime.*
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.focus.FocusRequester
++import androidx.compose.ui.focus.focusRequester
++import androidx.compose.ui.focus.onFocusChanged
+ import androidx.compose.ui.geometry.Offset
+ import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.SolidColor
+ import androidx.compose.ui.input.pointer.pointerInput
++import androidx.compose.ui.layout.onSizeChanged
++import androidx.compose.ui.platform.LocalConfiguration
++import androidx.compose.ui.platform.LocalFocusManager
++import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+ import androidx.compose.ui.platform.testTag
++import androidx.compose.ui.res.painterResource
+ import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.contentDescription
++import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.input.ImeAction
+ import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
++import mozilla.components.compose.base.utils.BackInvokedHandler
+ import mozilla.components.feature.top.sites.TopSite
++import mozilla.components.ui.icons.R as iconsR
+ import org.mozilla.fenix.R
+ import org.mozilla.fenix.compose.MenuItem
+ 
+@@ -47,6 +66,14 @@ internal fun ShortcutBoard(
+     val list = layout.list
+     val grid = rememberLazyGridState()
+     var query by remember { mutableStateOf("") }
++    var searching by remember { mutableStateOf(false) }
++    var creating by remember { mutableStateOf(false) }
++    var viewport by remember { mutableIntStateOf(0) }
++    fun closeSearch() {
++        query = ""
++        searching = false
++    }
++    BackInvokedHandler(searching) { closeSearch() }
+     var stars by remember { mutableStateOf(false) }
+     var mode by remember { mutableStateOf(BoardMode.OPEN) }
+     var selected by remember { mutableStateOf(emptySet<Long>()) }
+@@ -54,17 +81,19 @@ internal fun ShortcutBoard(
+     var editGroup by remember { mutableStateOf<String?>(null) }
+     var move by remember { mutableStateOf<Set<Long>?>(null) }
+     var launch by remember { mutableStateOf<Long?>(null) }
+-    val none = stringResource(R.string.shelf_none)
++    val none = shelf.ungroupedTitle.ifEmpty { stringResource(R.string.shelf_none) }
+     val ids = remember(sites) { sites.mapNotNull(PinnedOrder::id) }
+-    val groups = remember(shelf, sites, query, stars, none) {
++    val grouped = remember(sites, shelf.pins) { sites.groupBy { shelf[PinnedOrder.id(it)].group } }
++    val groups = remember(shelf.groups, grouped, shelf.pins, query, stars, none) {
+         val q = query.trim()
+-        val byGroup = sites.filter { site ->
+-            val option = shelf[PinnedOrder.id(site)]
+-            (!stars || option.star) && (q.isEmpty() || site.title.orEmpty().contains(q, true) ||
+-                site.url.contains(q, true) || option.group.ifEmpty { none }.contains(q, true))
+-        }.groupBy { shelf[PinnedOrder.id(it)].group }
+         (shelf.groups + "").mapNotNull { name ->
+-            val rows = byGroup[name].orEmpty()
++            val all = grouped[name].orEmpty()
++            val matchesGroup = q.isEmpty() || name.ifEmpty { none }.contains(q, true)
++            val rows = if (!stars && matchesGroup) all else all.filter { site ->
++                val option = shelf[PinnedOrder.id(site)]
++                (!stars || option.star) && (matchesGroup || site.title.orEmpty().contains(q, true) ||
++                    site.url.contains(q, true))
++            }
+             if (rows.isEmpty() && (q.isNotEmpty() || stars)) null else name to rows
+         }
+     }
+@@ -82,8 +111,11 @@ internal fun ShortcutBoard(
+         selected = emptySet()
+         target = null
+     }
++    if (creating) {
++        GroupEditor(shelf, null, { creating = false }) { creating = false }
++    }
+     editGroup?.let { name ->
+-        GroupEditor(shelf, name.takeIf { it.isNotEmpty() }, { editGroup = null }) { editGroup = null }
++        GroupEditor(shelf, name, { editGroup = null }) { editGroup = null }
+     }
+     move?.let { moving ->
+         ChooseGroup(shelf, { move = null }) { name ->
+@@ -99,13 +131,24 @@ internal fun ShortcutBoard(
+         }
+     }
+     LaunchedEffect(query, stars, list) { grid.scrollToItem(0) }
+-    Column(if (library) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
++    val container = if (library) Modifier.fillMaxSize() else {
++        Modifier.fillMaxWidth().heightIn(max = LocalConfiguration.current.screenHeightDp.dp)
++    }
++    Column(container.onSizeChanged { viewport = it.height }) {
+         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+             if (mode == BoardMode.OPEN) {
+-                TextButton(onClick = onAdd, modifier = Modifier.testTag(TopSitesTestTag.ADD_SHORTCUT_TITLE)) { Text("＋ " + stringResource(R.string.shelf_add), color = color) }
+-                TextButton(onClick = { stars = !stars }) {
+-                    Text(if (stars) "★ " + stringResource(R.string.shelf_all) else "☆ " + stringResource(R.string.shelf_stars),
+-                        color = color, maxLines = 1, fontSize = 13.sp, overflow = TextOverflow.Ellipsis)
++                IconButton(onClick = onAdd, modifier = Modifier.testTag(TopSitesTestTag.ADD_SHORTCUT_TITLE)) {
++                    Icon(painterResource(iconsR.drawable.mozac_ic_plus_24), stringResource(R.string.shelf_add), tint = color)
++                }
++                StarToggle(stars, stringResource(if (stars) R.string.shelf_all else R.string.shelf_stars), color) {
++                    stars = it
++                }
++                IconButton(onClick = { if (searching) closeSearch() else searching = true }) {
++                    Icon(
++                        painterResource(iconsR.drawable.mozac_ic_search_24),
++                        stringResource(if (searching) R.string.shelf_close_search else R.string.shelf_search),
++                        tint = if (searching) MaterialTheme.colorScheme.primary else color,
++                    )
+                 }
+                 Spacer(Modifier.weight(1f))
+                 Box {
+@@ -115,7 +158,7 @@ internal fun ShortcutBoard(
+                         @Composable fun entry(label: Int, clicked: () -> Unit) {
+                             DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = { expanded = false; clicked() })
+                         }
+-                        entry(R.string.shelf_new) { editGroup = "" }
++                        entry(R.string.shelf_new) { creating = true }
+                         entry(if (list) R.string.shelf_grid else R.string.shelf_list) { BlackHome.setList(!list) }
+                         entry(R.string.shelf_select) { mode = BoardMode.SELECT }
+                         entry(R.string.black_order) { mode = BoardMode.REORDER }
+@@ -139,20 +182,13 @@ internal fun ShortcutBoard(
+             }
+             action?.invoke()
+         }
+-        OutlinedTextField(
+-            value = query, onValueChange = { query = it }, singleLine = true,
+-            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+-            placeholder = { Text(stringResource(R.string.shelf_search), color = color.copy(alpha = 0.72f)) },
+-            colors = OutlinedTextFieldDefaults.colors(
+-                focusedTextColor = color, unfocusedTextColor = color,
+-                unfocusedBorderColor = color.copy(alpha = 0.35f), focusedBorderColor = color, cursorColor = color,
+-            ),
+-            trailingIcon = if (query.isEmpty()) null else ({ TextButton(onClick = { query = "" }) { Text("×", color = color) } }),
+-        )
++        if (searching) {
++            ShortcutSearch(query, { query = it }, color, viewport, ::closeSearch)
++        }
+         LazyVerticalGrid(
+             state = grid,
+             columns = if (list) GridCells.Fixed(1) else GridCells.Adaptive(80.dp),
+-            modifier = if (library) Modifier.weight(1f) else Modifier.heightIn(max = 400.dp),
++            modifier = Modifier.weight(1f, fill = library),
+             verticalArrangement = Arrangement.spacedBy(3.dp),
+         ) {
+             if (groups.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+@@ -160,7 +196,7 @@ internal fun ShortcutBoard(
+             }
+             groups.forEach { (name, rows) ->
+                 val closed = name in shelf.closed && query.isBlank() && !stars
+-                item(key = "group:$name", span = { GridItemSpan(maxLineSpan) }) {
++                item(key = "group:$name", contentType = "header", span = { GridItemSpan(maxLineSpan) }) {
+                     Row(
+                         Modifier.fillMaxWidth().background(color.copy(alpha = 0.075f), RoundedCornerShape(10.dp)),
+                         verticalAlignment = Alignment.CenterVertically,
+@@ -168,22 +204,31 @@ internal fun ShortcutBoard(
+                         Row(
+                             Modifier.weight(1f).clickable(enabled = query.isBlank() && !stars) {
+                                 BlackHome.update { it.toggle(name) }
+-                            }.heightIn(min = 44.dp).padding(horizontal = 10.dp),
++                            }.heightIn(min = 36.dp).padding(horizontal = 8.dp),
+                             verticalAlignment = Alignment.CenterVertically,
+                         ) {
+                             Text(if (closed) "▸ " else "▾ ", color = color)
+                             Text(name.ifEmpty { none }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+-                                color = color, fontWeight = FontWeight.SemiBold)
+-                            Text(rows.size.toString(), color = color.copy(alpha = 0.75f), fontSize = 13.sp)
++                                color = color, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 17.sp)
++                            Text(rows.size.toString(), color = color.copy(alpha = 0.75f), fontSize = 11.sp)
+                         }
+-                        if (name.isNotEmpty()) TextButton(onClick = { editGroup = name }) {
+-                            Text(stringResource(R.string.top_sites_edit_top_site), color = color, fontSize = 12.sp)
++                        IconButton(onClick = { editGroup = name }, modifier = Modifier.size(36.dp)) {
++                            Icon(
++                                painterResource(iconsR.drawable.mozac_ic_edit_24),
++                                stringResource(R.string.shelf_edit) + " " + name.ifEmpty { none },
++                                modifier = Modifier.size(17.dp),
++                                tint = color,
++                            )
+                         }
+                     }
+                 }
+                 if (!closed) {
+-                    val neighbors = rows.mapNotNull(PinnedOrder::id)
+-                    itemsIndexed(rows, key = { index, site -> PinnedOrder.id(site) ?: "other:$index" }) { index, site ->
++                    val neighbors = if (list && mode == BoardMode.REORDER) rows.mapNotNull(PinnedOrder::id) else emptyList()
++                    itemsIndexed(
++                        rows,
++                        key = { index, site -> PinnedOrder.id(site) ?: "other:$index" },
++                        contentType = { _, _ -> if (list) "row" else "tile" },
++                    ) { index, site ->
+                         val id = PinnedOrder.id(site)
+                         val option = shelf[id]
+                         val marked = id != null && id in selected
+@@ -267,13 +312,32 @@ internal fun ShortcutBoard(
+                             }
+                             if (expanded && mode == BoardMode.OPEN) {
+                                 val extra = if (id == null) emptyList() else listOf(
+-                                    MenuItem(stringResource(if (option.star) R.string.shelf_unstar else R.string.shelf_star)) {
+-                                        BlackHome.update { s -> s.change(setOf(id)) { it.copy(star = !it.star) } }
+-                                    },
+                                     MenuItem(stringResource(R.string.shelf_move)) { move = setOf(id) },
+                                     MenuItem(stringResource(R.string.shelf_launch)) { launch = id },
+                                 )
+-                                ShortcutActions(extra + menu(site), true) { expanded = false }
++                                DropdownMenu(
++                                    expanded = true,
++                                    onDismissRequest = { expanded = false },
++                                    modifier = Modifier.testTag(TopSitesTestTag.TOP_SITE_CONTEXTUAL_MENU),
++                                ) {
++                                    if (id != null) {
++                                        StarToggle(
++                                            option.star,
++                                            stringResource(if (option.star) R.string.shelf_unstar else R.string.shelf_star),
++                                            MaterialTheme.colorScheme.onSurface,
++                                        ) { checked ->
++                                            expanded = false
++                                            BlackHome.update { s -> s.change(setOf(id)) { it.copy(star = checked) } }
++                                        }
++                                    }
++                                    (extra + menu(site)).forEach { item ->
++                                        DropdownMenuItem(
++                                            text = { Text(item.title, color = item.color ?: MaterialTheme.colorScheme.onSurface) },
++                                            modifier = Modifier.testTag(item.testTag),
++                                            onClick = { expanded = false; item.onClick() },
++                                        )
++                                    }
++                                }
+                             }
+                         }
+                         LaunchedEffect(site) {
+@@ -286,3 +350,60 @@ internal fun ShortcutBoard(
+         }
+     }
+ }
++
++@Composable
++private fun StarToggle(checked: Boolean, label: String, color: Color, change: (Boolean) -> Unit) {
++    IconToggleButton(checked = checked, onCheckedChange = change, modifier = Modifier.semantics { contentDescription = label }) {
++        Text(if (checked) "★" else "☆", color = color, fontSize = 25.sp, lineHeight = 28.sp)
++    }
++}
++
++@Composable
++private fun ShortcutSearch(query: String, update: (String) -> Unit, color: Color, viewport: Int, close: () -> Unit) {
++    val focus = remember { FocusRequester() }
++    val reveal = remember { BringIntoViewRequester() }
++    val manager = LocalFocusManager.current
++    val keyboard = LocalSoftwareKeyboardController.current
++    var focused by remember { mutableStateOf(false) }
++    val hint = stringResource(R.string.shelf_search)
++    LaunchedEffect(Unit) {
++        focus.requestFocus()
++        keyboard?.show()
++    }
++    LaunchedEffect(focused, viewport) {
++        if (focused) {
++            withFrameNanos { }
++            reveal.bringIntoView()
++        }
++    }
++    Row(
++        Modifier.fillMaxWidth().bringIntoViewRequester(reveal)
++            .background(color.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
++            .padding(start = 14.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        BasicTextField(
++            value = query,
++            onValueChange = update,
++            singleLine = true,
++            textStyle = MaterialTheme.typography.bodyMedium.copy(color = color),
++            cursorBrush = SolidColor(color),
++            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
++            keyboardActions = KeyboardActions(onSearch = { if (query.isBlank()) close() else manager.clearFocus() }),
++            modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { state ->
++                val lostFocus = focused && !state.isFocused
++                focused = state.isFocused
++                if (lostFocus && query.isBlank()) close()
++            }.semantics { contentDescription = hint },
++            decorationBox = { input ->
++                Box(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
++                    if (query.isEmpty()) Text(hint, color = color.copy(alpha = 0.72f), fontSize = 14.sp, maxLines = 1)
++                    input()
++                }
++            },
++        )
++        IconButton(onClick = { manager.clearFocus(); close() }) {
++            Icon(painterResource(iconsR.drawable.mozac_ic_cross_24), stringResource(R.string.shelf_close_search), tint = color)
++        }
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutShelf.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutShelf.kt
+index 82d85f5..a70c6d0 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutShelf.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutShelf.kt
+@@ -29,10 +29,12 @@ internal data class ShortcutShelf(
+     val groups: List<String> = emptyList(),
+     val closed: Set<String> = emptySet(),
+     val pins: Map<Long, PinOptions> = emptyMap(),
++    val ungroupedTitle: String = "",
+ ) {
+     init {
+         val known = groups.toSet()
+         require(known.size == groups.size && groups.all { validName(it) })
++        require(ungroupedTitle.isEmpty() || (validName(ungroupedTitle) && ungroupedTitle !in known))
+         require(closed.all { it.isEmpty() || it in known })
+         require(pins.all { (key, option) -> key != 0L && (option.group.isEmpty() || option.group in known) })
+     }
+@@ -40,6 +42,7 @@ internal data class ShortcutShelf(
+     operator fun get(id: Long?) = pins[id] ?: PinOptions()
+ 
+     fun category(old: String?, name: String): ShortcutShelf {
++        if (old == "") return copy(ungroupedTitle = name)
+         require(old == null || old in groups)
+         val next = if (old == null) groups + name else groups.map { if (it == old) name else it }
+         return copy(
+@@ -76,7 +79,8 @@ internal data class ShortcutShelf(
+     }
+ 
+     fun write(out: DataOutputStream) = with(out) {
+-        writeInt(1)
++        writeInt(if (ungroupedTitle.isEmpty()) 1 else 2)
++        if (ungroupedTitle.isNotEmpty()) writeUTF(ungroupedTitle)
+         writeInt(groups.size)
+         groups.forEach { writeUTF(it) }
+         writeInt(closed.size)
+@@ -105,7 +109,9 @@ internal data class ShortcutShelf(
+         }
+ 
+         fun read(input: DataInputStream): ShortcutShelf = with(input) {
+-            require(readInt() == 1)
++            val version = readInt()
++            require(version == 1 || version == 2)
++            val title = if (version == 2) readUTF() else ""
+             fun count() = readInt().also { require(it in 0..available()) }
+             val groups = List(count()) { readUTF() }
+             val closed = List(count()) { readUTF() }.toSet()
+@@ -115,7 +121,7 @@ internal data class ShortcutShelf(
+                 require(key !in pins)
+                 pins[key] = PinOptions(readUTF(), readBoolean(), OpenMode.valueOf(readUTF()), readUTF())
+             }
+-            ShortcutShelf(groups, closed, pins)
++            ShortcutShelf(groups, closed, pins, title)
+         }
+     }
+ }
+@@ -163,7 +169,9 @@ internal data class ShelfBackup(
+         val groups = (data.groups + local.groups).distinct()
+         val closed = data.closed + (local.closed - data.groups.toSet() - "")
+         val pins = (local.pins - targetIds.toSet()) + data.pins.mapKeys { remap(it.key) }
+-        return ShortcutShelf(groups, closed, pins) to (order.map(::remap) + targetIds).distinct()
++        val title = listOf(data.ungroupedTitle, local.ungroupedTitle)
++            .firstOrNull { it.isNotEmpty() && it !in groups }.orEmpty()
++        return ShortcutShelf(groups, closed, pins, title) to (order.map(::remap) + targetIds).distinct()
+     }
+ 
+     companion object {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ui/AddShortcutDialog.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ui/AddShortcutDialog.kt
+index fca1018..322812c 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ui/AddShortcutDialog.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ui/AddShortcutDialog.kt
+@@ -89,7 +89,7 @@ internal fun AddShortcutDialog(
+                 onTitleChange = { shortcutName = it },
+                 )
+                 TextButton(
+-                    text = stringResource(R.string.shelf_group) + " · " + group.ifEmpty { stringResource(R.string.shelf_none) },
++                    text = stringResource(R.string.shelf_group) + " · " + group.ifEmpty { state?.shelf?.ungroupedTitle.orEmpty().ifEmpty { stringResource(R.string.shelf_none) } },
+                     onClick = { choosing = true }, enabled = !saving && state != null,
+                 )
+             }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/Homepage.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/Homepage.kt
+index 53c503d..74e9d78 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/Homepage.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/Homepage.kt
+@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.ColumnScope
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.heightIn
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.rememberScrollState
+@@ -130,6 +131,7 @@ internal fun Homepage(
+     var shortcutsDialogState by remember { mutableStateOf<DialogState>(DialogState.Closed) }
+ 
+     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
++        val viewportHeight = maxHeight
+         Column(
+             modifier =
+                 Modifier.fillMaxSize()
+@@ -229,25 +231,27 @@ internal fun Homepage(
+                             }
+ 
+                             if (topSiteState != null) {
+-                                TopSitesSection(
+-                                    state = topSiteState,
+-                                    showHeader = showTopSitesHeader,
+-                                    shortcutAction = if (inlinePrivate) {
+-                                        {
+-                                            PrivateBrowsingButton(
+-                                                color = WallpaperTheme.onWallpaper,
+-                                                browsingMode = state.browsingMode,
+-                                                browsingModeChanged = browsingModeChanged,
+-                                            )
+-                                        }
+-                                    } else null,
+-                                    interactor = interactor,
+-                                    onTopSitesItemBound = onTopSitesItemBound,
+-                                    onAddShortcutClicked = {
+-                                        context.components.appStore.dispatch(ShortcutAction.AddWebsiteDialogShown)
+-                                        shortcutsDialogState = DialogState.AddShortcut
+-                                    },
+-                                )
++                                Column(Modifier.heightIn(max = viewportHeight)) {
++                                    TopSitesSection(
++                                        state = topSiteState,
++                                        showHeader = showTopSitesHeader,
++                                        shortcutAction = if (inlinePrivate) {
++                                            {
++                                                PrivateBrowsingButton(
++                                                    color = WallpaperTheme.onWallpaper,
++                                                    browsingMode = state.browsingMode,
++                                                    browsingModeChanged = browsingModeChanged,
++                                                )
++                                            }
++                                        } else null,
++                                        interactor = interactor,
++                                        onTopSitesItemBound = onTopSitesItemBound,
++                                        onAddShortcutClicked = {
++                                            context.components.appStore.dispatch(ShortcutAction.AddWebsiteDialogShown)
++                                            shortcutsDialogState = DialogState.AddShortcut
++                                        },
++                                    )
++                                }
+                             }
+ 
+                             if (sportsWidgetState.isShown) {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/TermsOfServiceOnboardingPage.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/TermsOfServiceOnboardingPage.kt
+index a5a8cef..320757e 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/TermsOfServiceOnboardingPage.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/TermsOfServiceOnboardingPage.kt
+@@ -4,9 +4,7 @@
+ 
+ package org.mozilla.fenix.onboarding.view
+ 
+-import androidx.compose.foundation.Image
+ import androidx.compose.foundation.LocalOverscrollFactory
+-import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Spacer
+@@ -24,13 +22,9 @@ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.CompositionLocalProvider
+ import androidx.compose.runtime.LaunchedEffect
+-import androidx.compose.runtime.mutableIntStateOf
+-import androidx.compose.runtime.remember
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+-import androidx.compose.ui.res.painterResource
+ import androidx.compose.ui.res.stringResource
+-import androidx.compose.ui.semantics.Role
+ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.semantics.testTag
+ import androidx.compose.ui.text.style.TextAlign
+@@ -40,21 +34,10 @@ import androidx.compose.ui.unit.dp
+ import mozilla.components.compose.base.LinkText
+ import mozilla.components.compose.base.LinkTextState
+ import mozilla.components.compose.base.button.FilledButton
+-import mozilla.components.ui.animation.AnimatedIllustration
+ import org.mozilla.fenix.R
+ import org.mozilla.fenix.compose.ScrollIndicator
+-import org.mozilla.fenix.nimbus.FxNimbus
+ import org.mozilla.fenix.theme.FirefoxTheme
+ 
+-private val TOU_IMAGE_HEIGHT = 176.dp
+-private val TOU_IMAGE_HEIGHT_SMALL_DEVICE = 130.dp
+-
+-private val kitImageResources =
+-    listOf(
+-        R.drawable.nova_onboarding_tou,
+-        R.drawable.nova_onboarding_tou_2,
+-    )
+-
+ /**
+  * A Composable for displaying the terms of service onboarding page content.
+  *
+@@ -132,21 +115,6 @@ fun TermsOfServiceOnboardingPage(
+ 
+ @Composable
+ private fun Header(pageState: OnboardingPageState) {
+-    if (FxNimbus.features.onboardingKitAnimation.value().enabled) {
+-        AnimatedIllustration(
+-            animationResource = R.raw.terms_of_use_hero_animation,
+-            staticDrawableResource = R.drawable.terms_of_use_hero,
+-            modifier = Modifier.height(pageState.imageHeight()),
+-            contentDescription = null, // Decorative image only.
+-            iterations = 1,
+-            replayOnClick = true,
+-        )
+-    } else {
+-        KitImage(pageState)
+-    }
+-
+-    Spacer(Modifier.height(20.dp))
+-
+     Text(
+         text = pageState.title,
+         textAlign = TextAlign.Center,
+@@ -158,41 +126,6 @@ private fun Header(pageState: OnboardingPageState) {
+     pageState.termsOfService?.subheaderOneText?.let { SubHeader(it) }
+ }
+ 
+-@Composable
+-private fun KitImage(pageState: OnboardingPageState) {
+-    val currentImageIndex = remember { mutableIntStateOf(0) }
+-    val currentImageRes = kitImageResources[currentImageIndex.intValue]
+-
+-    Image(
+-        painter = painterResource(id = currentImageRes),
+-        contentDescription = null, // Decorative image only.
+-        modifier =
+-            Modifier.height(pageState.imageHeight()).clickable(
+-                role = Role.Button,
+-                interactionSource = null,
+-                indication = null, // Prevents onClick press/ripple animation
+-            ) {
+-                currentImageIndex.intValue = nextCyclicImageIndex(currentImageIndex.intValue, kitImageResources.size)
+-            },
+-    )
+-}
+-
+-private fun OnboardingPageState.imageHeight() =
+-    if (isSmallDevice) {
+-        TOU_IMAGE_HEIGHT_SMALL_DEVICE
+-    } else {
+-        TOU_IMAGE_HEIGHT
+-    }
+-
+-/**
+- * Advances the image index to the next item, wrapping back to the start when the end of the list is reached. This
+- * ensures the index always stays within valid bounds.
+- */
+-private fun nextCyclicImageIndex(
+-    currentImageIndex: Int,
+-    imageResourcesSize: Int,
+-) = (currentImageIndex + 1) % imageResourcesSize
+-
+ @Composable
+ private fun SubHeader(text: String) {
+     Text(
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/labs/ui/FirefoxLabsScreen.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/labs/ui/FirefoxLabsScreen.kt
+index a380085..5757f20 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/labs/ui/FirefoxLabsScreen.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/labs/ui/FirefoxLabsScreen.kt
+@@ -8,7 +8,6 @@ import androidx.compose.foundation.Image
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.IntrinsicSize
+ import androidx.compose.foundation.layout.PaddingValues
+-import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.WindowInsets
+ import androidx.compose.foundation.layout.fillMaxHeight
+ import androidx.compose.foundation.layout.fillMaxSize
+@@ -298,14 +297,6 @@ private fun EmptyState(modifier: Modifier = Modifier) {
+                 ),
+         horizontalAlignment = Alignment.CenterHorizontally,
+     ) {
+-        Image(
+-            modifier = Modifier.width(180.dp).height(103.dp),
+-            painter = painterResource(R.drawable.kit_sleeping_under_laptop),
+-            contentDescription = null,
+-        )
+-
+-        Spacer(modifier = Modifier.height(20.dp))
+-
+         Text(
+             text = stringResource(id = R.string.firefox_labs_no_labs_available_description),
+             color = MaterialTheme.colorScheme.onSurface,
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
+index 8e2a3ef..e32265e 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
+@@ -3354,7 +3354,7 @@ class Settings(
+     var googleLensIntegrationEnabled by
+         booleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_google_lens_integration),
+-            default = { FxNimbus.features.googleLensIntegration.value().enabled },
++            default = true,
+         )
+ 
+     /**
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index 777e934..0ee203a 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -118,8 +118,10 @@
+     <string name="shelf_name">عنوان دسته</string>
+     <string name="shelf_none">بدون دسته‌بندی</string>
+     <string name="shelf_delete">حذف دسته</string>
+-    <string name="shelf_remove">میانبرهای این دسته به «بدون دسته‌بندی» منتقل شوند؟</string>
++    <string name="shelf_remove">میانبرهای این دسته به «%1$s» منتقل شوند؟</string>
+     <string name="shelf_edit">ویرایش دسته</string>
++    <string name="shelf_reset_title">بازنشانی عنوان</string>
++    <string name="shelf_close_search">بستن جستجوی میانبرها</string>
+     <string name="shelf_search">جستجوی میانبرها</string>
+     <string name="shelf_empty">میانبری پیدا نشد</string>
+     <string name="shelf_move">انتقال به دسته</string>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index 9e2189c..e594e4c 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -118,8 +118,10 @@
+     <string name="shelf_name">Category name</string>
+     <string name="shelf_none">Uncategorized</string>
+     <string name="shelf_delete">Delete category</string>
+-    <string name="shelf_remove">Move all shortcuts in this category to Uncategorized?</string>
++    <string name="shelf_remove">Move all shortcuts in this category to %1$s?</string>
+     <string name="shelf_edit">Edit category</string>
++    <string name="shelf_reset_title">Reset title</string>
++    <string name="shelf_close_search">Close shortcut search</string>
+     <string name="shelf_search">Search shortcuts</string>
+     <string name="shelf_empty">No matching shortcuts</string>
+     <string name="shelf_move">Move to category</string>

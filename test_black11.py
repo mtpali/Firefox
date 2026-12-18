@@ -32,7 +32,7 @@ class ShortcutBoardTests(unittest.TestCase):
         src = (pins / "ShortcutBoard.kt").read_text()
         for token in ("GridCells.Adaptive", "GridCells.Fixed(1)", "LazyVerticalGrid", "detectDragGesturesAfterLongPress",
                       "shelf.closed", "BoardMode.SELECT", "shelf_move", "shelf_launch", "option.star", "query.trim()",
-                      "heightIn(max = 400.dp)", "site.url.contains", "site.title.orEmpty().contains"):
+                      "Modifier.weight(1f, fill = library)", "site.url.contains", "site.title.orEmpty().contains"):
             self.assertIn(token, src)
 
     def test_safe_launch(self):
