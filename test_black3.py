@@ -41,7 +41,7 @@ class BlackThreeTests(unittest.TestCase):
         self.assertNotIn("queueDownloadWallpapers(", (CODE / "FenixApplication.kt").read_text())
 
     def test_scoped_links(self):
-        options = (CODE / "settings/BlackOptions.kt").read_text()
+        options = (CODE / "settings/ProfileTransfer.kt").read_text()
         self.assertIn("it.contextId == null && !it.content.private", options)
         self.assertIn("storage.deleteNode(folder)", options)
         self.assertIn("BookmarkRoot.Mobile.id", options)

@@ -29,6 +29,6 @@ class BlackSixTest(unittest.TestCase):
                 self.assertTrue(xml.find(f"string[@name='black_{key}']").text)
 
     def test_backup(self):
-        src = (JAVA / "settings/BlackOptions.kt").read_text().split("fun transferLinks(", 1)[1]
+        src = (JAVA / "settings/ProfileTransfer.kt").read_text()
         self.assertIn("BlackHome.restore(app, PinnedOrder.restored(", src)
         self.assertIn("val sites = PinnedOrder.arrange(", src)

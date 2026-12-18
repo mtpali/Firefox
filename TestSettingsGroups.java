@@ -73,6 +73,14 @@ public class TestSettingsGroups {
                 R.string.black_group_phone, R.string.black_group_backup))) {
             throw new AssertionError("Unexpected group requests " + loads);
         }
-        System.out.println("Four headers, lazy creation once per section, late completion and toggling OK");
+        int[] actions = { R.string.black_full_save, R.string.black_full_load, R.string.black_previous,
+            R.string.black_single_save, R.string.black_single_load };
+        for (int i = 0; i < actions.length; i++) {
+            var row = mock(Preference.class);
+            groups.add(row, actions[i]);
+            verify(row).setVisible(true);
+            verify(row).setOrder(301 + i);
+        }
+        System.out.println("Five backup actions, four headers, lazy creation once per section, late completion and toggling OK");
     }
 }

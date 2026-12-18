@@ -14,6 +14,7 @@ compiler="$DEPS/central/org/jetbrains/kotlin/kotlin-compiler-embeddable/2.4.21/k
 cp="$classes/kotlin-stdlib-2.4.21.jar"
 mkdir -p "$work/$(dirname "$rel")"
 cp "$FENIX_TREE/$rel" "$work/$rel"
+(cd "$work" && git apply -R --include="$rel" "$root/patches/0045-backup-and-home-controls.patch")
 (cd "$work" && git apply -R --include="$rel" "$root/patches/0044-compact-home-and-lens.patch")
 cp "$work/$rel" "$work/old.kt"
 python3 - "$work" "$H" <<'PY'

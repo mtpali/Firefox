@@ -67,5 +67,5 @@ class ReleaseEightTest(unittest.TestCase):
 
     def test_version(self):
         gradle = (MAIN.parent.parent / 'build.gradle').read_text()
-        self.assertIn('versionCode 12', gradle)
-        self.assertIn('versionName "162.0.1-black.12"', gradle)
+        self.assertIn('versionCode 13', gradle)
+        self.assertIn('versionName "162.0.1-black.13"', gradle)

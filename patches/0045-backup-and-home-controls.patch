@@ -1,0 +1,1389 @@
+diff --git a/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/DefaultTopSitesStorage.kt b/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/DefaultTopSitesStorage.kt
+index 76c064f..02b0293 100644
+--- a/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/DefaultTopSitesStorage.kt
++++ b/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/DefaultTopSitesStorage.kt
+@@ -98,6 +98,13 @@ private constructor(
+         notifyObservers { onStorageUpdated() }
+     }
+ 
++    /** Replace only local pins in a single transaction, without touching history. */
++    suspend fun restorePinnedSites(sites: List<Pair<String, String>>): List<Long> {
++        val ids = pinnedSitesStorage.replaceAll(sites)
++        notifyObservers { onStorageUpdated() }
++        return ids
++    }
++
+     override suspend fun addTopSites(topSites: List<Pair<String, String>>, isDefault: Boolean) {
+         pinnedSitesStorage.addAllPinnedSites(topSites = topSites, isDefault = isDefault)
+         notifyObservers { onStorageUpdated() }
+diff --git a/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/PinnedSiteStorage.kt b/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/PinnedSiteStorage.kt
+index 926cc7a..d38db28 100644
+--- a/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/PinnedSiteStorage.kt
++++ b/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/PinnedSiteStorage.kt
+@@ -62,6 +62,11 @@ class PinnedSiteStorage(
+         pinnedSiteDao.insertPinnedSite(entity)
+     }
+ 
++    internal suspend fun replaceAll(sites: List<Pair<String, String>>): List<Long> =
++        pinnedSiteDao.replaceAll(sites.map { (title, url) ->
++            PinnedSiteEntity(title = title, url = url, createdAt = currentTimeMillis())
++        })
++
+     /** Returns a list of all the pinned sites. */
+     suspend fun getPinnedSites(): List<TopSite> = pinnedSiteDao.getPinnedSites().map { entity -> entity.toTopSite() }
+ 
+diff --git a/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/db/PinnedSiteDao.kt b/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/db/PinnedSiteDao.kt
+index e4bbe60..b7d32da 100644
+--- a/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/db/PinnedSiteDao.kt
++++ b/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/db/PinnedSiteDao.kt
+@@ -29,6 +29,14 @@ internal interface PinnedSiteDao {
+         }
+     }
+ 
++    @Query("DELETE FROM top_sites") suspend fun clearForRestore()
++
++    @Transaction
++    suspend fun replaceAll(sites: List<PinnedSiteEntity>): List<Long> {
++        clearForRestore()
++        return insertAllPinnedSites(sites)
++    }
++
+     @Query("SELECT * FROM top_sites") suspend fun getPinnedSites(): List<PinnedSiteEntity>
+ 
+     @Query("SELECT COUNT(*) FROM top_sites") suspend fun getPinnedSitesCount(): Int
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index ff843b7..13d1910 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -53,8 +53,8 @@ android {
+         applicationId "com.firefoxblack.browser.stable"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+-        versionCode 12
+-        versionName "162.0.1-black.12"
++        versionCode 13
++        versionName "162.0.1-black.13"
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         testInstrumentationRunnerArguments clearPackageData: 'true'
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShelfDialogs.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShelfDialogs.kt
+index e2922c5..b93df44 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShelfDialogs.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShelfDialogs.kt
+@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.*
+ import androidx.compose.foundation.lazy.LazyColumn
+ import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.lazy.itemsIndexed
++import androidx.compose.foundation.lazy.rememberLazyListState
+ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material3.*
+@@ -45,16 +47,6 @@ internal fun GroupEditor(shelf: ShortcutShelf, old: String?, dismiss: () -> Unit
+                     if (ungrouped) {
+                         TextButton(onClick = { name = fallback }) { Text(stringResource(R.string.shelf_reset_title)) }
+                     } else if (old != null) {
+-                        Row(verticalAlignment = Alignment.CenterVertically) {
+-                            val i = shelf.groups.indexOf(old)
+-                            OrderArrow(true, i > 0, MaterialTheme.colorScheme.onSurface) {
+-                                BlackHome.update { it.moveGroup(old, -1) }
+-                            }
+-                            OrderArrow(false, i in 0 until shelf.groups.lastIndex, MaterialTheme.colorScheme.onSurface) {
+-                                BlackHome.update { it.moveGroup(old, 1) }
+-                            }
+-                            Text("${i + 1} / ${shelf.groups.size}")
+-                        }
+                         TextButton(onClick = { removing = true }) {
+                             Text(stringResource(R.string.shelf_delete), color = MaterialTheme.colorScheme.error)
+                         }
+@@ -85,7 +77,7 @@ internal fun ChooseGroup(shelf: ShortcutShelf, dismiss: () -> Unit, choose: (Str
+         title = { Text(stringResource(R.string.shelf_group)) },
+         text = {
+             LazyColumn(Modifier.heightIn(max = 360.dp)) {
+-                items(shelf.groups + "") { name ->
++                items(shelf.orderedGroups) { name ->
+                     Text(
+                         name.ifEmpty { shelf.ungroupedTitle.ifEmpty { stringResource(R.string.shelf_none) } },
+                         Modifier.fillMaxWidth().clickable { choose(name) }.padding(vertical = 14.dp),
+@@ -143,3 +135,31 @@ internal fun LaunchEditor(pin: PinOptions, dismiss: () -> Unit, save: (PinOption
+         dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(android.R.string.cancel)) } },
+     )
+ }
++
++@Composable
++internal fun GroupPosition(shelf: ShortcutShelf, name: String, dismiss: () -> Unit) {
++    val names = shelf.orderedGroups
++    val current = names.indexOf(name)
++    val none = shelf.ungroupedTitle.ifEmpty { stringResource(R.string.shelf_none) }
++    AlertDialog(
++        onDismissRequest = dismiss,
++        title = { Text(stringResource(R.string.shelf_position) + " · " + name.ifEmpty { none }) },
++        text = {
++            LazyColumn(Modifier.heightIn(max = 360.dp), state = rememberLazyListState(current.coerceAtLeast(0))) {
++                itemsIndexed(names) { index, item ->
++                    Row(
++                        Modifier.fillMaxWidth().clickable {
++                            BlackHome.update { it.moveGroup(name, index - it.orderedGroups.indexOf(name)) }
++                            dismiss()
++                        }.heightIn(min = 48.dp),
++                        verticalAlignment = Alignment.CenterVertically,
++                    ) {
++                        RadioButton(selected = index == current, onClick = null)
++                        Text("  " + (index + 1) + " · " + item.ifEmpty { none })
++                    }
++                }
++            }
++        },
++        confirmButton = { TextButton(onClick = dismiss) { Text(stringResource(android.R.string.cancel)) } },
++    )
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutBoard.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutBoard.kt
+index 7ffc4ea..f63951a 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutBoard.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutBoard.kt
+@@ -78,15 +78,16 @@ internal fun ShortcutBoard(
+     var mode by remember { mutableStateOf(BoardMode.OPEN) }
+     var selected by remember { mutableStateOf(emptySet<Long>()) }
+     var target by remember { mutableStateOf<Long?>(null) }
++    var arranging by remember { mutableStateOf<String?>(null) }
+     var editGroup by remember { mutableStateOf<String?>(null) }
+     var move by remember { mutableStateOf<Set<Long>?>(null) }
+     var launch by remember { mutableStateOf<Long?>(null) }
+     val none = shelf.ungroupedTitle.ifEmpty { stringResource(R.string.shelf_none) }
+     val ids = remember(sites) { sites.mapNotNull(PinnedOrder::id) }
+     val grouped = remember(sites, shelf.pins) { sites.groupBy { shelf[PinnedOrder.id(it)].group } }
+-    val groups = remember(shelf.groups, grouped, shelf.pins, query, stars, none) {
++    val groups = remember(shelf.groups, shelf.ungroupedIndex, grouped, shelf.pins, query, stars, none) {
+         val q = query.trim()
+-        (shelf.groups + "").mapNotNull { name ->
++        shelf.orderedGroups.mapNotNull { name ->
+             val all = grouped[name].orEmpty()
+             val matchesGroup = q.isEmpty() || name.ifEmpty { none }.contains(q, true)
+             val rows = if (!stars && matchesGroup) all else all.filter { site ->
+@@ -114,6 +115,9 @@ internal fun ShortcutBoard(
+     if (creating) {
+         GroupEditor(shelf, null, { creating = false }) { creating = false }
+     }
++    arranging?.let { name ->
++        GroupPosition(shelf, name) { arranging = null }
++    }
+     editGroup?.let { name ->
+         GroupEditor(shelf, name, { editGroup = null }) { editGroup = null }
+     }
+@@ -138,7 +142,7 @@ internal fun ShortcutBoard(
+         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+             if (mode == BoardMode.OPEN) {
+                 IconButton(onClick = onAdd, modifier = Modifier.testTag(TopSitesTestTag.ADD_SHORTCUT_TITLE)) {
+-                    Icon(painterResource(iconsR.drawable.mozac_ic_plus_24), stringResource(R.string.shelf_add), tint = color)
++                    Icon(painterResource(iconsR.drawable.mozac_ic_plus_24), stringResource(R.string.shelf_add), Modifier.size(20.dp), tint = color)
+                 }
+                 StarToggle(stars, stringResource(if (stars) R.string.shelf_all else R.string.shelf_stars), color) {
+                     stars = it
+@@ -147,13 +151,17 @@ internal fun ShortcutBoard(
+                     Icon(
+                         painterResource(iconsR.drawable.mozac_ic_search_24),
+                         stringResource(if (searching) R.string.shelf_close_search else R.string.shelf_search),
++                        modifier = Modifier.size(20.dp),
+                         tint = if (searching) MaterialTheme.colorScheme.primary else color,
+                     )
+                 }
+                 Spacer(Modifier.weight(1f))
+                 Box {
+                     var expanded by remember { mutableStateOf(false) }
+-                    TextButton(onClick = { expanded = true }) { Text(stringResource(R.string.shelf_manage), color = color) }
++                    IconButton(onClick = { expanded = true }) {
++                        Icon(painterResource(iconsR.drawable.mozac_ic_settings_24), stringResource(R.string.shelf_manage),
++                            modifier = Modifier.size(20.dp), tint = color)
++                    }
+                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                         @Composable fun entry(label: Int, clicked: () -> Unit) {
+                             DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = { expanded = false; clicked() })
+@@ -212,11 +220,19 @@ internal fun ShortcutBoard(
+                                 color = color, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 17.sp)
+                             Text(rows.size.toString(), color = color.copy(alpha = 0.75f), fontSize = 11.sp)
+                         }
++                        IconButton(onClick = { arranging = name }, modifier = Modifier.size(36.dp)) {
++                            Icon(
++                                painterResource(iconsR.drawable.mozac_ic_sort_24),
++                                stringResource(R.string.shelf_position) + " " + name.ifEmpty { none },
++                                modifier = Modifier.size(16.dp),
++                                tint = color,
++                            )
++                        }
+                         IconButton(onClick = { editGroup = name }, modifier = Modifier.size(36.dp)) {
+                             Icon(
+                                 painterResource(iconsR.drawable.mozac_ic_edit_24),
+                                 stringResource(R.string.shelf_edit) + " " + name.ifEmpty { none },
+-                                modifier = Modifier.size(17.dp),
++                                modifier = Modifier.size(16.dp),
+                                 tint = color,
+                             )
+                         }
+@@ -354,7 +370,7 @@ internal fun ShortcutBoard(
+ @Composable
+ private fun StarToggle(checked: Boolean, label: String, color: Color, change: (Boolean) -> Unit) {
+     IconToggleButton(checked = checked, onCheckedChange = change, modifier = Modifier.semantics { contentDescription = label }) {
+-        Text(if (checked) "★" else "☆", color = color, fontSize = 25.sp, lineHeight = 28.sp)
++        Text(if (checked) "★" else "☆", color = color, fontSize = 21.sp, lineHeight = 24.sp)
+     }
+ }
+ 
+@@ -403,7 +419,7 @@ private fun ShortcutSearch(query: String, update: (String) -> Unit, color: Color
+             },
+         )
+         IconButton(onClick = { manager.clearFocus(); close() }) {
+-            Icon(painterResource(iconsR.drawable.mozac_ic_cross_24), stringResource(R.string.shelf_close_search), tint = color)
++            Icon(painterResource(iconsR.drawable.mozac_ic_cross_24), stringResource(R.string.shelf_close_search), Modifier.size(20.dp), tint = color)
+         }
+     }
+ }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutShelf.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutShelf.kt
+index a70c6d0..47777d3 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutShelf.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutShelf.kt
+@@ -30,8 +30,10 @@ internal data class ShortcutShelf(
+     val closed: Set<String> = emptySet(),
+     val pins: Map<Long, PinOptions> = emptyMap(),
+     val ungroupedTitle: String = "",
++    val ungroupedIndex: Int = -1,
+ ) {
+     init {
++        require(ungroupedIndex == -1 || ungroupedIndex in groups.indices)
+         val known = groups.toSet()
+         require(known.size == groups.size && groups.all { validName(it) })
+         require(ungroupedTitle.isEmpty() || (validName(ungroupedTitle) && ungroupedTitle !in known))
+@@ -41,21 +43,35 @@ internal data class ShortcutShelf(
+ 
+     operator fun get(id: Long?) = pins[id] ?: PinOptions()
+ 
++    val orderedGroups: List<String>
++        get() = groups.toMutableList().apply { add(if (ungroupedIndex < 0) size else ungroupedIndex, "") }
++
+     fun category(old: String?, name: String): ShortcutShelf {
+         if (old == "") return copy(ungroupedTitle = name)
+         require(old == null || old in groups)
+         val next = if (old == null) groups + name else groups.map { if (it == old) name else it }
++        val index = if (old != null && name.isEmpty() && groups.indexOf(old) < ungroupedIndex) {
++            ungroupedIndex - 1
++        } else ungroupedIndex
++        val names = next.filterNot { it.isEmpty() }
+         return copy(
+-            groups = next.filterNot { it.isEmpty() },
++            groups = names,
++            ungroupedIndex = index.takeIf { it in names.indices } ?: -1,
+             closed = if (old in closed) (closed - old!!) + listOfNotNull(name.takeIf { it.isNotEmpty() }) else closed,
+             pins = pins.mapValues { (_, p) -> if (p.group == old) p.copy(group = name) else p },
+         )
+     }
+ 
+     fun moveGroup(name: String, delta: Int): ShortcutShelf {
+-        val from = groups.indexOf(name)
+-        if (from < 0 || from + delta !in groups.indices) return this
+-        return copy(groups = groups.toMutableList().apply { add(from + delta, removeAt(from)) })
++        val ordered = orderedGroups.toMutableList()
++        val from = ordered.indexOf(name)
++        val to = from + delta
++        if (from < 0 || to !in ordered.indices || to == from) return this
++        ordered.add(to, ordered.removeAt(from))
++        return copy(
++            groups = ordered.filter { it.isNotEmpty() },
++            ungroupedIndex = ordered.indexOf("").takeUnless { it == ordered.lastIndex } ?: -1,
++        )
+     }
+ 
+     fun toggle(group: String) = copy(closed = if (group in closed) closed - group else closed + group)
+@@ -79,8 +95,10 @@ internal data class ShortcutShelf(
+     }
+ 
+     fun write(out: DataOutputStream) = with(out) {
+-        writeInt(if (ungroupedTitle.isEmpty()) 1 else 2)
+-        if (ungroupedTitle.isNotEmpty()) writeUTF(ungroupedTitle)
++        val version = if (ungroupedIndex >= 0) 3 else if (ungroupedTitle.isNotEmpty()) 2 else 1
++        writeInt(version)
++        if (version >= 2) writeUTF(ungroupedTitle)
++        if (version >= 3) writeInt(ungroupedIndex)
+         writeInt(groups.size)
+         groups.forEach { writeUTF(it) }
+         writeInt(closed.size)
+@@ -110,8 +128,9 @@ internal data class ShortcutShelf(
+ 
+         fun read(input: DataInputStream): ShortcutShelf = with(input) {
+             val version = readInt()
+-            require(version == 1 || version == 2)
+-            val title = if (version == 2) readUTF() else ""
++            require(version in 1..3)
++            val title = if (version >= 2) readUTF() else ""
++            val index = if (version == 3) readInt() else -1
+             fun count() = readInt().also { require(it in 0..available()) }
+             val groups = List(count()) { readUTF() }
+             val closed = List(count()) { readUTF() }.toSet()
+@@ -121,7 +140,7 @@ internal data class ShortcutShelf(
+                 require(key !in pins)
+                 pins[key] = PinOptions(readUTF(), readBoolean(), OpenMode.valueOf(readUTF()), readUTF())
+             }
+-            ShortcutShelf(groups, closed, pins, title)
++            ShortcutShelf(groups, closed, pins, title, index)
+         }
+     }
+ }
+@@ -144,7 +163,10 @@ internal data class ShelfBackup(
+         }
+     }
+ 
+-    fun encode(pass: CharArray): ByteArray {
++    fun encode(pass: CharArray): ByteArray =
++        ShortcutArchive.seal(payload(), pass, ShortcutArchive.Kind.SHELF)
++
++    fun payload(): ByteArray {
+         val bytes = ByteArrayOutputStream()
+         DataOutputStream(bytes).use { output ->
+             output.writeBoolean(list)
+@@ -158,7 +180,7 @@ internal data class ShelfBackup(
+             order.forEach(output::writeLong)
+             requireNotNull(shelf).write(output)
+         }
+-        return ShortcutArchive.seal(bytes.toByteArray(), pass, ShortcutArchive.Kind.SHELF)
++        return bytes.toByteArray()
+     }
+ 
+     fun merge(local: ShortcutShelf, targetIds: List<Long>): Pair<ShortcutShelf, List<Long>> {
+@@ -171,7 +193,7 @@ internal data class ShelfBackup(
+         val pins = (local.pins - targetIds.toSet()) + data.pins.mapKeys { remap(it.key) }
+         val title = listOf(data.ungroupedTitle, local.ungroupedTitle)
+             .firstOrNull { it.isNotEmpty() && it !in groups }.orEmpty()
+-        return ShortcutShelf(groups, closed, pins, title) to (order.map(::remap) + targetIds).distinct()
++        return ShortcutShelf(groups, closed, pins, title, data.ungroupedIndex) to (order.map(::remap) + targetIds).distinct()
+     }
+ 
+     companion object {
+@@ -181,7 +203,10 @@ internal data class ShelfBackup(
+             val magic = input.readInt()
+             input.reset()
+             if (magic == ShortcutArchive.Kind.LINKS.magic) return ShelfBackup(ShortcutArchive.decode(input, pass))
+-            val raw = ShortcutArchive.unseal(input, pass, ShortcutArchive.Kind.SHELF)
++            return fromPayload(ShortcutArchive.unseal(input, pass, ShortcutArchive.Kind.SHELF))
++        }
++
++        fun fromPayload(raw: ByteArray): ShelfBackup {
+             return DataInputStream(raw.inputStream()).use { data ->
+                 val list = data.readBoolean()
+                 val keys = mutableListOf<Long>()
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/HomepageHeader.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/HomepageHeader.kt
+index 580214c..e86da4e 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/HomepageHeader.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/HomepageHeader.kt
+@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.layout.wrapContentHeight
+ import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.material3.Icon
+@@ -17,6 +18,7 @@ import androidx.compose.material3.IconToggleButton
+ import androidx.compose.material3.Surface
+ import androidx.compose.runtime.Composable
+ import androidx.compose.ui.Alignment
++import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.platform.LocalContext
+@@ -129,6 +131,7 @@ internal fun PrivateBrowsingButton(
+     ) {
+         Icon(
+             tint = color,
++            modifier = Modifier.size(20.dp),
+             painter = painterResource(iconsR.drawable.mozac_ic_private_mode_24),
+             contentDescription = stringResource(R.string.content_description_private_browsing),
+         )
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/SearchBar.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/SearchBar.kt
+index ed9d257..1c75736 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/SearchBar.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/ui/SearchBar.kt
+@@ -59,6 +59,7 @@ internal fun SearchBar(
+         ) {
+             Icon(
+                 painter = painterResource(id = iconsR.drawable.mozac_ic_search_24),
++                modifier = Modifier.size(20.dp),
+                 tint = MaterialTheme.colorScheme.onSurface,
+                 contentDescription = null,
+             )
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BackupPreferences.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BackupPreferences.kt
+new file mode 100644
+index 0000000..d4b8140
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BackupPreferences.kt
+@@ -0,0 +1,120 @@
++package org.mozilla.fenix.settings
++
++import java.util.TimeZone
++
++/** Portable keys only. Never copy a profile's unfiltered preferences into an archive. */
++internal object BackupPreferences {
++    private val flags = setOf(
++        "black.fingerprintingProtection",
++        "pref_key_accessibility_auto_size",
++        "pref_key_accessibility_force_enable_zoom",
++        "pref_key_auto_battery_theme",
++        "pref_key_close_tabs_after_one_day",
++        "pref_key_close_tabs_after_one_month",
++        "pref_key_close_tabs_after_one_week",
++        "pref_key_close_tabs_manually",
++        "pref_key_dark_theme",
++        "pref_key_dynamic_toolbar",
++        "pref_key_enable_domain_autocomplete",
++        "pref_key_enable_homepage_as_new_tab",
++        "pref_key_enable_homepage_searchbar2",
++        "pref_key_enable_picture_in_picture_window",
++        "pref_key_follow_device_theme",
++        "pref_key_google_lens_integration_user_enabled",
++        "pref_key_hide_collections",
++        "pref_key_history_metadata_feature",
++        "pref_key_inactive_tabs",
++        "pref_key_light_theme",
++        "pref_key_link_sharing",
++        "pref_key_native_share_sheet",
++        "pref_key_oled_theme",
++        "pref_key_open_links_in_a_private_tab",
++        "pref_key_power_saving_mode_auto_enabled",
++        "pref_key_power_saving_mode_manually_enabled",
++        "pref_key_privacy_enable_global_privacy_control",
++        "pref_key_recent_bookmarks",
++        "pref_key_recent_tabs",
++        "pref_key_search_bookmarks",
++        "pref_key_search_browsing_history",
++        "pref_key_search_optimization_cards",
++        "pref_key_search_optimization_flights",
++        "pref_key_search_optimization_sports",
++        "pref_key_search_optimization_stocks",
++        "pref_key_search_synced_tabs",
++        "pref_key_should_show_custom_tab_extensions",
++        "pref_key_show_clipboard_suggestions",
++        "pref_key_show_homepage_weather_widget",
++        "pref_key_show_homepage_wrexham_widget",
++        "pref_key_show_more_shortcuts",
++        "pref_key_show_recent_search_suggestions",
++        "pref_key_show_search_suggestions",
++        "pref_key_show_search_suggestions_in_private",
++        "pref_key_show_tab_groups_in_menu",
++        "pref_key_show_top_sites",
++        "pref_key_show_trending_search_suggestions",
++        "pref_key_show_voice_search",
++        "pref_key_show_voice_search_in_display_toolbar",
++        "pref_key_start_on_home_after_four_hours",
++        "pref_key_start_on_home_always",
++        "pref_key_start_on_home_never",
++        "pref_key_suppress_sponsored_tiles",
++        "pref_key_swipe_toolbar_show_tabs",
++        "pref_key_swipe_toolbar_switch_tabs",
++        "pref_key_tab_bar_bottom",
++        "pref_key_tab_groups_drag_and_drop",
++        "pref_key_tab_groups_feature",
++        "pref_key_tab_groups_live_reorder",
++        "pref_key_tab_groups_strip",
++        "pref_key_tab_manager_opening_animation",
++        "pref_key_tab_reload_cover_enabled",
++        "pref_key_tab_strip_show",
++        "pref_key_tab_view_grid",
++        "pref_key_toolbar_bottom",
++        "pref_key_toolbar_expanded",
++        "pref_key_toolbar_focus_mode",
++        "pref_key_tracking_protection",
++        "pref_key_tracking_protection_custom_allow_list_baseline",
++        "pref_key_tracking_protection_custom_allow_list_convenience",
++        "pref_key_tracking_protection_custom_cookies",
++        "pref_key_tracking_protection_custom_cryptominers",
++        "pref_key_tracking_protection_custom_fingerprinters",
++        "pref_key_tracking_protection_custom_option",
++        "pref_key_tracking_protection_custom_tracking_content",
++        "pref_key_tracking_protection_redirect_trackers",
++        "pref_key_tracking_protection_standard_option",
++        "pref_key_tracking_protection_strict_allow_list_baseline",
++        "pref_key_tracking_protection_strict_allow_list_convenience",
++        "pref_key_tracking_protection_strict_default",
++        "pref_key_tracking_protection_suspected_fingerprinters",
++        "pref_key_translations_offer",
++        "pref_key_use_minimal_bottom_toolbar_while_entering_text",
++        "pref_key_website_pull_to_refresh",
++    )
++    private val strings = setOf(
++        "pref_key_search_engine", "pref_key_bookmark_list_sort_order", "pref_key_lens_camera_last_mode",
++        "pref_key_tracking_protection_custom_cookies_select",
++        "pref_key_tracking_protection_custom_tracking_content_select",
++        "pref_key_tracking_protection_suspected_fingerprinters_select",
++    )
++    val browser = flags + strings + setOf(
++        "pref_key_accessibility_font_scale", "pref_key_downloads_delete_behavior_v2", "black.userAgent",
++    )
++    val tools = setOf("zone", "list", "parallel", "parts", "wifi", "detectMedia")
++
++    fun valid(key: String, v: Any): Boolean = when (key) {
++        in flags, "list", "wifi", "detectMedia" -> v is Boolean
++        "parts" -> v is Int && v in setOf(1, 2, 4, 8)
++        "parallel" -> v is Int && v in 1..4
++        "pref_key_downloads_delete_behavior_v2" -> v is Int && v in 0..2
++        "pref_key_accessibility_font_scale" -> v is Float && v in 0.3f..5f
++        "zone" -> v is String && (v == "UTC" || ("/" in v && v in TimeZone.getAvailableIDs()))
++        "black.userAgent" -> v is String && v.length in 1..512 && v.all { it.code in 32..126 }
++        in strings -> v is String && v.length <= 512 && v.none { it.isISOControl() }
++        else -> false
++    }
++
++    fun select(local: Map<String, *>, fenix: Map<String, *>): Map<String, Any> = buildMap {
++        for ((key, value) in local) if (key in tools && value != null && valid(key, value)) put(key, value)
++        for ((key, value) in fenix) if (key in browser && value != null && valid(key, value)) put(key, value)
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+index 5cba064..38ce9ec 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+@@ -18,12 +18,11 @@ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
+-import mozilla.components.feature.top.sites.TopSite
++import kotlinx.coroutines.suspendCancellableCoroutine
++import kotlin.coroutines.resume
+ import org.mozilla.fenix.R
+ import org.mozilla.fenix.ext.components
+-import org.mozilla.fenix.home.topsites.BlackHome
+ import org.mozilla.fenix.home.topsites.ShelfBackup
+-import org.mozilla.fenix.home.topsites.PinnedOrder
+ 
+ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+     private val create = host.registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
+@@ -53,6 +52,12 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+     private val restoreOptions = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+         it?.let { uri -> password(uri, true, Backup.SETTINGS) }
+     }
++    private val saveFull = host.registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
++        it?.let { uri -> password(uri, false, Backup.FULL) }
++    }
++    private val loadFull = host.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
++        it?.let { uri -> password(uri, true, Backup.FULL) }
++    }
+     private var busy = false
+     private val context get() = host.requireContext()
+     private val prefs get() = context.components.settings.preferences
+@@ -138,19 +143,38 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             return
+         }
+         if (section == R.string.black_group_backup) {
+-            option(R.string.black_options_save) { if (!busy) saveOptions.launch("settings.fblack") }
+-                .setSummary(R.string.black_options_note)
+-            option(R.string.black_options_load) { if (!busy) restoreOptions.launch(arrayOf("*/*")) }
+-                .setSummary(R.string.black_options_note)
+-            option(R.string.black_links) { if (!busy) exportLinks.launch("links.fblack") }
+-            option(R.string.black_restore_links) { if (!busy) importLinks.launch(arrayOf("*/*")) }
+-            option(R.string.black_export) { if (!busy) create.launch("shortcuts.fblack") }
+-            option(R.string.black_import) { if (!busy) open.launch(arrayOf("*/*")) }
++            option(R.string.black_full_save) { if (!busy) saveFull.launch("firefox-full-${java.time.LocalDate.now()}.fblack") }
++                .setSummary(R.string.black_full_summary)
++            option(R.string.black_full_load) { if (!busy) loadFull.launch(arrayOf("*/*")) }
++                .setSummary(R.string.black_full_preview)
++            option(R.string.black_previous) { if (!busy) password(null, true, Backup.PREVIOUS) }
++                .setSummary(R.string.black_previous_note)
++            option(R.string.black_single_save) { if (!busy) singleBackup(false) }
++            option(R.string.black_single_load) { if (!busy) singleBackup(true) }
+             return
+         }
+         BlackTools(host, group).install(section)
+     }
+ 
++    private fun singleBackup(restore: Boolean) {
++        val titles = if (restore) {
++            listOf(R.string.black_import, R.string.black_options_load, R.string.black_restore_links)
++        } else {
++            listOf(R.string.black_export, R.string.black_options_save, R.string.black_links)
++        }
++        MaterialAlertDialogBuilder(context)
++            .setTitle(if (restore) R.string.black_single_load else R.string.black_single_save)
++            .setItems(titles.map { context.getString(it) }.toTypedArray()) { _, index ->
++                when (index) {
++                    0 -> if (restore) open.launch(arrayOf("*/*")) else create.launch("shortcuts.fblack")
++                    1 -> if (restore) restoreOptions.launch(arrayOf("*/*")) else saveOptions.launch("settings.fblack")
++                    2 -> if (restore) importLinks.launch(arrayOf("*/*")) else exportLinks.launch("links.fblack")
++                }
++            }
++            .setNegativeButton(android.R.string.cancel, null)
++            .show()
++    }
++
+     private fun chooseAgent() {
+         val field = EditText(context).apply {
+             isSingleLine = true
+@@ -189,14 +213,15 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         Toast.makeText(context, id, Toast.LENGTH_LONG).show()
+     }
+ 
+-    private enum class Backup { SHORTCUTS, LINKS, LAUNCHER, MIGRATE, SETTINGS }
++    private enum class Backup { SHORTCUTS, LINKS, LAUNCHER, MIGRATE, SETTINGS, FULL, PREVIOUS }
+ 
+-    private fun password(uri: Uri, restore: Boolean, type: Backup = Backup.SHORTCUTS) {
++    private fun password(uri: Uri?, restore: Boolean, type: Backup = Backup.SHORTCUTS) {
+         val settings = type == Backup.SETTINGS
+         val migrate = type == Backup.MIGRATE
+         val launcher = type == Backup.LAUNCHER || migrate
+         val links = type == Backup.LINKS
+-        if (busy || uri.scheme != "content") return
++        val full = type == Backup.FULL || type == Backup.PREVIOUS
++        if (busy || (type != Backup.PREVIOUS && uri?.scheme != "content")) return
+         val field = EditText(context).apply {
+             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+@@ -205,6 +230,9 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         }
+         val dialog = MaterialAlertDialogBuilder(context)
+             .setTitle(when {
++                type == Backup.PREVIOUS -> R.string.black_previous
++                full && restore -> R.string.black_full_load
++                full -> R.string.black_full_save
+                 settings && restore -> R.string.black_options_load
+                 settings -> R.string.black_options_save
+                 migrate -> R.string.black_pin_migrate
+@@ -216,6 +244,8 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+                 else -> R.string.black_export
+             })
+             .setMessage(when {
++                type == Backup.PREVIOUS -> R.string.black_previous_note
++                full -> R.string.black_full_note
+                 settings -> R.string.black_options_note
+                 migrate -> R.string.black_migrate_note
+                 launcher && restore -> R.string.black_pin_restore_note
+@@ -238,6 +268,11 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             busy = true
+             host.lifecycleScope.launch {
+                 try {
++                    if (full) {
++                        fullTransfer(app, uri, pass, restore)
++                        return@launch
++                    }
++                    requireNotNull(uri)
+                     if (settings) {
+                         portableOptions(app, uri, pass, restore)
+                         return@launch
+@@ -257,6 +292,7 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+                     throw cancel
+                 } catch (_: Exception) {
+                     if (host.isAdded) message(when {
++                        full -> R.string.black_full_failed
+                         settings -> R.string.black_options_fail
+                         launcher -> R.string.black_pin_fail
+                         links -> R.string.black_links_fail
+@@ -270,6 +306,94 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+         }
+     }
+ 
++    private suspend fun selectBackup(data: FullBackup?): Pair<Set<BackupSection>, Boolean>? =
++        suspendCancellableCoroutine { continuation ->
++            val parts = data?.sections?.toList() ?: BackupSection.entries.toList()
++            val labels = parts.map { part ->
++                val (name, count) = when (part) {
++                    BackupSection.SETTINGS -> R.string.black_full_settings to data?.preferences?.size
++                    BackupSection.SHORTCUTS -> R.string.black_full_pins to data?.shortcuts?.entries?.size
++                    BackupSection.LINKS -> R.string.black_full_links to data?.links?.size
++                    BackupSection.PHONE -> R.string.black_group_phone to data?.phone?.size
++                }
++                context.getString(name) + if (count != null) " · $count" else ""
++            }.toTypedArray()
++            val checks = BooleanArray(parts.size) { true }
++            var result: Pair<Set<BackupSection>, Boolean>? = null
++            val builder = MaterialAlertDialogBuilder(context)
++                .setTitle(if (data == null) R.string.black_full_save else R.string.black_full_load)
++                .setMultiChoiceItems(labels, checks) { _, i, checked -> checks[i] = checked }
++                .setPositiveButton(if (data == null) R.string.black_full_save else R.string.black_merge, null)
++                .setNegativeButton(android.R.string.cancel, null)
++            if (data?.preferences != null || data?.shortcuts != null) builder.setNeutralButton(R.string.black_replace, null)
++            val dialog = builder.create()
++            dialog.setOnDismissListener { if (continuation.isActive) continuation.resume(result) }
++            dialog.show()
++            dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
++            fun accept(replace: Boolean) {
++                val selected = parts.filterIndexed { i, _ -> checks[i] }.toSet()
++                if (selected.isEmpty()) {
++                    message(R.string.black_select_one)
++                    return
++                }
++                result = selected to (replace && selected.any { it == BackupSection.SETTINGS || it == BackupSection.SHORTCUTS })
++                dialog.dismiss()
++            }
++            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener { accept(false) }
++            dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)?.setOnClickListener { accept(true) }
++            continuation.invokeOnCancellation { dialog.dismiss() }
++        }
++
++    private suspend fun confirmReplace(): Boolean = suspendCancellableCoroutine { continuation ->
++        var confirmed = false
++        val dialog = MaterialAlertDialogBuilder(context)
++            .setTitle(R.string.black_replace)
++            .setMessage(R.string.black_replace_warning)
++            .setNegativeButton(android.R.string.cancel, null)
++            .setPositiveButton(R.string.black_replace) { _, _ -> confirmed = true }
++            .create()
++        dialog.setOnDismissListener { if (continuation.isActive) continuation.resume(confirmed) }
++        dialog.show()
++        continuation.invokeOnCancellation { dialog.dismiss() }
++    }
++
++    private suspend fun fullTransfer(app: Context, uri: Uri?, pass: CharArray, restore: Boolean) {
++        val profile = ProfileTransfer(app)
++        val resolver = app.contentResolver
++        if (!restore) {
++            val (parts, _) = selectBackup(null) ?: return
++            message(R.string.black_full_working)
++            withContext(Dispatchers.IO) {
++                val data = profile.capture(parts).encode(pass)
++                requireNotNull(resolver.openOutputStream(requireNotNull(uri), "wt")).use { it.write(data) }
++            }
++            if (host.isAdded) message(R.string.black_full_saved)
++            return
++        }
++        message(R.string.black_full_reading)
++        val archive = withContext(Dispatchers.IO) {
++            if (uri == null) profile.recovery(pass) else
++                requireNotNull(resolver.openInputStream(uri)).use { FullBackup.decode(it, pass) }
++        }
++        if (!host.isResumed) return
++        val (parts, replace) = selectBackup(archive) ?: return
++        if (!host.isResumed || (replace && !confirmReplace())) return
++        val selected = archive.select(parts)
++        message(R.string.black_full_working)
++        val pins = withContext(Dispatchers.IO) {
++            val existing = if (selected.phone.isNullOrEmpty()) emptySet() else LauncherPins.current(app).map { it.second }.toSet()
++            profile.apply(selected, replace, pass)
++            existing
++        }
++        if (!host.isResumed) return
++        if (selected.preferences != null || selected.shortcuts != null) {
++            message(R.string.black_full_restored)
++        } else message(R.string.black_full_done)
++        val phone = selected.phone.orEmpty()
++        if (phone.isNotEmpty()) LauncherPins.show(host, phone, pins)
++        else if (selected.preferences != null) host.findNavController().navigateUp()
++    }
++
+     private suspend fun portableOptions(app: Context, uri: Uri, pass: CharArray, restore: Boolean) {
+         val resolver = app.contentResolver
+         val store = app.getSharedPreferences("black_tools", 0)
+@@ -336,82 +460,29 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+ 
+     private suspend fun transferLinks(app: Context, uri: Uri, pass: CharArray, restore: Boolean): Int {
+         val resolver = app.contentResolver
+-        val core = app.components.core
+-        val storage = core.bookmarksStorage
+-        val mobile = mozilla.appservices.places.BookmarkRoot.Mobile.id
++        val profile = ProfileTransfer(app)
+         if (restore) {
+             val entries = requireNotNull(resolver.openInputStream(uri)).use { ShortcutArchive.decode(it, pass) }
+-            val folder = storage.addFolder(mobile, app.getString(R.string.app_name) + " " + java.time.LocalDate.now()).getOrThrow()
+-            try {
+-                for ((title, url) in entries) {
+-                    storage.addItem(folder, url, title.ifBlank { url }, null).getOrThrow()
+-                }
+-            } catch (error: Exception) {
+-                withContext(kotlinx.coroutines.NonCancellable) { storage.deleteNode(folder) }
+-                throw error
+-            }
++            profile.addLinks(entries)
+             return entries.size
+         }
+-        val links = linkedMapOf<String, String>()
+-        fun include(title: String?, url: String?) {
+-            if (url != null && (url.startsWith("https://", true) || url.startsWith("http://", true))) {
+-                links.putIfAbsent(url, title.orEmpty().filterNot { it.isISOControl() }.take(512))
+-                require(links.size <= 2000)
+-            }
+-        }
+-        val queue = ArrayDeque<mozilla.components.concept.storage.BookmarkNode>()
+-        storage.getTree(mobile, true).getOrThrow()?.let { queue.add(it) }
+-        while (queue.isNotEmpty()) {
+-            val node = queue.removeFirst()
+-            include(node.title, node.url)
+-            node.children?.let { queue.addAll(it) }
+-        }
+-        core.store.state.tabs.filter { it.contextId == null && !it.content.private }.forEach {
+-            include(it.content.title, it.content.url)
+-        }
+-        val data = ShortcutArchive.encode(links.map { it.value to it.key }, pass)
++        val entries = profile.links()
++        val data = ShortcutArchive.encode(entries, pass)
+         requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(data) }
+-        return links.size
++        return entries.size
+     }
+ 
+     private suspend fun transfer(app: Context, uri: Uri, pass: CharArray, restore: Boolean): Int {
+-        val core = app.components.core
+         val resolver = app.contentResolver
++        val profile = ProfileTransfer(app)
+         if (restore) {
+             val backup = requireNotNull(resolver.openInputStream(uri)).use { ShelfBackup.decode(it, pass) }
+-            val entries = backup.entries
+-            val existing = core.pinnedSiteStorage.getPinnedSites().groupingBy { it.url }.eachCount().toMutableMap()
+-            val added = entries.filter { (_, url) ->
+-                val count = existing[url] ?: 0
+-                if (count > 0) existing[url] = count - 1
+-                count == 0
+-            }
+-            if (added.isNotEmpty()) core.topSitesStorage.addTopSites(added, isDefault = false)
+-            val state = BlackHome.snapshot(app)
+-            val all = PinnedOrder.arrange(core.pinnedSiteStorage.getPinnedSites(), state.ids)
+-            if (backup.shelf == null) {
+-                BlackHome.restore(app, PinnedOrder.restored(all, entries.map { it.second }))
+-            } else {
+-                val byUrl = all.groupBy { it.url }.mapValues { ArrayDeque(it.value) }
+-                val ids = entries.map { (_, url) -> requireNotNull(byUrl.getValue(url).removeFirst().id) }
+-                val (shelf, imported) = backup.merge(state.shelf, ids)
+-                val order = (imported + state.ids + all.mapNotNull(PinnedOrder::id)).distinct()
+-                BlackHome.restoreShelf(app, BlackHome.Layout(backup.list, order, shelf))
+-            }
+-            return added.size
++            return profile.restorePins(backup, false)
+         }
+-        val state = BlackHome.snapshot(app)
+-        val sites = PinnedOrder.arrange(core.pinnedSiteStorage.getPinnedSites(), state.ids)
+-            .filter { it is TopSite.Pinned || it is TopSite.DefaultPinned }
+-        val keys = sites.map { requireNotNull(it.id) }
+-        val valid = keys.toSet()
+-        val data = ShelfBackup(
+-            sites.map { (it.title ?: "") to it.url }, keys,
+-            state.shelf.copy(pins = state.shelf.pins.filterKeys { it < 0 || it in valid }),
+-            state.list, state.ids.filter { it < 0 || it in valid },
+-        ).encode(pass)
++        val backup = profile.pins()
++        val data = backup.encode(pass)
+         requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(data) }
+-        return sites.size
++        return backup.entries.size
+     }
+ 
+     companion object {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
+index ead19aa..9bee80a 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
+@@ -182,8 +182,8 @@ internal class BlackGroups(
+         val section = when (title) {
+             R.string.black_profiles, R.string.black_spaces -> R.string.black_group_profiles
+             R.string.black_pin_export, R.string.black_pin_import, R.string.black_pin_migrate -> R.string.black_group_phone
+-            R.string.black_links, R.string.black_restore_links, R.string.black_export, R.string.black_import,
+-            R.string.black_options_save, R.string.black_options_load -> R.string.black_group_backup
++            R.string.black_full_save, R.string.black_full_load, R.string.black_previous,
++            R.string.black_single_save, R.string.black_single_load -> R.string.black_group_backup
+             else -> R.string.black_group_browser
+         }
+         val siblings = children.getOrPut(section) { mutableListOf() }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/FullBackup.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/FullBackup.kt
+new file mode 100644
+index 0000000..d391025
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/FullBackup.kt
+@@ -0,0 +1,108 @@
++package org.mozilla.fenix.settings
++
++import java.io.ByteArrayOutputStream
++import java.io.DataInputStream
++import java.io.DataOutputStream
++import java.io.InputStream
++import org.mozilla.fenix.home.topsites.ShelfBackup
++
++internal enum class BackupSection(val bit: Int) { SETTINGS(1), SHORTCUTS(2), LINKS(4), PHONE(8) }
++
++internal data class FullBackup(
++    val preferences: Map<String, Any>? = null,
++    val shortcuts: ShelfBackup? = null,
++    val links: List<Pair<String, String>>? = null,
++    val phone: List<Pair<String, String>>? = null,
++) {
++    val sections = buildSet {
++        if (preferences != null) add(BackupSection.SETTINGS)
++        if (shortcuts != null) add(BackupSection.SHORTCUTS)
++        if (links != null) add(BackupSection.LINKS)
++        if (phone != null) add(BackupSection.PHONE)
++    }
++
++    init {
++        require(sections.isNotEmpty())
++        preferences?.forEach { (key, value) -> require(BackupPreferences.valid(key, value)) }
++        if (shortcuts != null) requireNotNull(shortcuts.shelf)
++        for (items in listOfNotNull(links, phone)) {
++            require(items.size <= 2000)
++            items.forEach { (title, url) -> ShortcutArchive.validate(title, url) }
++        }
++        phone?.forEach { (title, url) -> requireNotNull(LauncherLinks.entry(title, url)) }
++    }
++
++    fun select(include: Set<BackupSection>) = FullBackup(
++        preferences.takeIf { BackupSection.SETTINGS in include },
++        shortcuts.takeIf { BackupSection.SHORTCUTS in include },
++        links.takeIf { BackupSection.LINKS in include },
++        phone.takeIf { BackupSection.PHONE in include },
++    )
++
++    fun encode(password: CharArray): ByteArray {
++        val bytes = ByteArrayOutputStream()
++        DataOutputStream(bytes).use { out ->
++            out.writeInt(1)
++            out.writeInt(sections.sumOf { it.bit })
++            preferences?.let { values ->
++                out.writeInt(values.size)
++                for ((key, value) in values.toSortedMap()) {
++                    out.writeUTF(key)
++                    when (value) {
++                        is Boolean -> { out.writeByte(1); out.writeBoolean(value) }
++                        is Int -> { out.writeByte(2); out.writeInt(value) }
++                        is Float -> { out.writeByte(3); out.writeFloat(value) }
++                        is String -> { out.writeByte(4); out.writeUTF(value) }
++                        else -> error("Unsupported value")
++                    }
++                }
++            }
++            shortcuts?.payload()?.let {
++                out.writeInt(it.size)
++                out.write(it)
++            }
++            for (items in listOfNotNull(links, phone)) {
++                out.writeInt(items.size)
++                items.forEach { (title, url) ->
++                    out.writeUTF(title)
++                    out.writeUTF(url)
++                    require(bytes.size() <= 16 * 1024 * 1024 - 48)
++                }
++            }
++        }
++        return ShortcutArchive.seal(bytes.toByteArray(), password, ShortcutArchive.Kind.FULL)
++    }
++
++    companion object {
++        fun decode(stream: InputStream, password: CharArray): FullBackup {
++            val raw = ShortcutArchive.unseal(stream, password, ShortcutArchive.Kind.FULL)
++            return DataInputStream(raw.inputStream()).use { input ->
++                require(input.readInt() == 1)
++                val mask = input.readInt().also { require(it in 1..15) }
++                fun has(section: BackupSection) = (mask and section.bit) != 0
++                val prefs = if (!has(BackupSection.SETTINGS)) null else buildMap<String, Any> {
++                    repeat(input.readInt().also { require(it in 0..256) }) {
++                        val key = input.readUTF()
++                        val value: Any = when (input.readUnsignedByte()) {
++                            1 -> input.readUnsignedByte().also { require(it in 0..1) } == 1
++                            2 -> input.readInt()
++                            3 -> input.readFloat()
++                            4 -> input.readUTF()
++                            else -> error("Unknown preference encoding")
++                        }
++                        require(BackupPreferences.valid(key, value) && put(key, value) == null)
++                    }
++                }
++                val shelf = if (!has(BackupSection.SHORTCUTS)) null else {
++                    val size = input.readInt().also { require(it in 1..input.available()) }
++                    ShelfBackup.fromPayload(ByteArray(size).also { input.readFully(it) })
++                }
++                fun items(part: BackupSection) = if (!has(part)) null else
++                    List(input.readInt().also { require(it in 0..2000) }) { input.readUTF() to input.readUTF() }
++                val result = FullBackup(prefs, shelf, items(BackupSection.LINKS), items(BackupSection.PHONE))
++                require(input.read() == -1)
++                result
++            }
++        }
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ProfileTransfer.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ProfileTransfer.kt
+new file mode 100644
+index 0000000..88ccc0c
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ProfileTransfer.kt
+@@ -0,0 +1,164 @@
++package org.mozilla.fenix.settings
++
++import android.content.Context
++import android.content.SharedPreferences
++import android.util.AtomicFile
++import java.io.File
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.NonCancellable
++import kotlinx.coroutines.withContext
++import mozilla.components.feature.top.sites.TopSite
++import org.mozilla.fenix.R
++import org.mozilla.fenix.ext.components
++import org.mozilla.fenix.home.topsites.BlackHome
++import org.mozilla.fenix.home.topsites.PinnedOrder
++import org.mozilla.fenix.home.topsites.ShelfBackup
++import org.mozilla.fenix.home.topsites.ShortcutShelf
++
++internal class ProfileTransfer(private val app: Context) {
++    private val core get() = app.components.core
++    private val mobile get() = mozilla.appservices.places.BookmarkRoot.Mobile.id
++    private val storage get() = core.bookmarksStorage
++    private val tools get() = app.getSharedPreferences("black_tools", 0)
++    private val browser get() = app.components.settings.preferences
++    private val previous get() = AtomicFile(File(app.noBackupFilesDir, "previous-profile.fblack"))
++
++    suspend fun addLinks(entries: List<Pair<String, String>>) {
++        if (entries.isEmpty()) return
++        val folder = storage.addFolder(mobile, app.getString(R.string.app_name) + " " + java.time.LocalDate.now()).getOrThrow()
++        try {
++            for ((title, url) in entries) {
++                storage.addItem(folder, url, title.ifBlank { url }, null).getOrThrow()
++            }
++        } catch (error: Exception) {
++            withContext(kotlinx.coroutines.NonCancellable) { storage.deleteNode(folder) }
++            throw error
++        }
++    }
++
++    suspend fun links(): List<Pair<String, String>> {
++        val links = linkedMapOf<String, String>()
++        fun include(title: String?, url: String?) {
++            if (url != null && (url.startsWith("https://", true) || url.startsWith("http://", true))) {
++                links.putIfAbsent(url, title.orEmpty().filterNot { it.isISOControl() }.take(512))
++                require(links.size <= 2000)
++            }
++        }
++        val queue = ArrayDeque<mozilla.components.concept.storage.BookmarkNode>()
++        storage.getTree(mobile, true).getOrThrow()?.let { queue.add(it) }
++        while (queue.isNotEmpty()) {
++            val node = queue.removeFirst()
++            include(node.title, node.url)
++            node.children?.let { queue.addAll(it) }
++        }
++        core.store.state.tabs.filter { it.contextId == null && !it.content.private }.forEach {
++            include(it.content.title, it.content.url)
++        }
++        return links.map { it.value to it.key }
++    }
++
++    suspend fun pins(): ShelfBackup {
++        val state = BlackHome.snapshot(app)
++        val sites = PinnedOrder.arrange(core.pinnedSiteStorage.getPinnedSites(), state.ids)
++            .filter { it is TopSite.Pinned || it is TopSite.DefaultPinned }
++        val keys = sites.map { requireNotNull(it.id) }
++        val valid = keys.toSet()
++        return ShelfBackup(
++            sites.map { (it.title ?: "") to it.url }, keys,
++            state.shelf.copy(pins = state.shelf.pins.filterKeys { it < 0 || it in valid }),
++            state.list, state.ids.filter { it < 0 || it in valid },
++        )
++    }
++
++    suspend fun restorePins(backup: ShelfBackup, replace: Boolean): Int {
++        if (replace) {
++            requireNotNull(backup.shelf)
++            val ids = core.topSitesStorage.restorePinnedSites(backup.entries)
++            val (shelf, order) = backup.merge(ShortcutShelf(), ids)
++            BlackHome.restoreShelf(app, BlackHome.Layout(backup.list, order, shelf))
++            return ids.size
++        }
++        val entries = backup.entries
++        val existing = core.pinnedSiteStorage.getPinnedSites().groupingBy { it.url }.eachCount().toMutableMap()
++        val added = entries.filter { (_, url) ->
++            val count = existing[url] ?: 0
++            if (count > 0) existing[url] = count - 1
++            count == 0
++        }
++        require(existing.values.sum() + entries.size <= 2000)
++        if (added.isNotEmpty()) core.topSitesStorage.addTopSites(added, isDefault = false)
++        val state = BlackHome.snapshot(app)
++        val all = PinnedOrder.arrange(core.pinnedSiteStorage.getPinnedSites(), state.ids)
++        if (backup.shelf == null) {
++            BlackHome.restore(app, PinnedOrder.restored(all, entries.map { it.second }))
++        } else {
++            val byUrl = all.groupBy { it.url }.mapValues { ArrayDeque(it.value) }
++            val ids = entries.map { (_, url) -> requireNotNull(byUrl.getValue(url).removeFirst().id) }
++            val (shelf, imported) = backup.merge(state.shelf, ids)
++            val order = (imported + state.ids + all.mapNotNull(PinnedOrder::id)).distinct()
++            BlackHome.restoreShelf(app, BlackHome.Layout(backup.list, order, shelf))
++        }
++        return added.size
++    }
++
++    suspend fun capture(include: Set<BackupSection>) = FullBackup(
++        if (BackupSection.SETTINGS in include) BackupPreferences.select(tools.all, browser.all) else null,
++        if (BackupSection.SHORTCUTS in include) pins() else null,
++        if (BackupSection.LINKS in include) links() else null,
++        if (BackupSection.PHONE in include) LauncherPins.current(app) else null,
++    )
++
++    private fun writePrefs(store: SharedPreferences, keys: Set<String>, values: Map<String, Any>, replace: Boolean) {
++        val edit = store.edit()
++        for (key in keys) {
++            when (val value = values[key]) {
++                null -> if (replace) edit.remove(key)
++                is Int -> edit.putInt(key, value)
++                is Boolean -> edit.putBoolean(key, value)
++                is String -> edit.putString(key, value)
++                is Float -> edit.putFloat(key, value)
++                else -> error("Invalid preference type")
++            }
++        }
++        check(edit.commit())
++    }
++
++    private suspend fun applyLocal(data: FullBackup, replace: Boolean) {
++        data.preferences?.let { values ->
++            writePrefs(tools, BackupPreferences.tools, values, replace)
++            writePrefs(browser, BackupPreferences.browser, values, replace)
++        }
++        data.shortcuts?.let { restorePins(it, replace) }
++    }
++
++    fun recovery(pass: CharArray) = previous.openRead().use { FullBackup.decode(it, pass) }
++
++    private fun checkpoint(snapshot: FullBackup, pass: CharArray) {
++        val encoded = snapshot.encode(pass)
++        val file = previous
++        val stream = file.startWrite()
++        try {
++            stream.write(encoded)
++            file.finishWrite(stream)
++        } catch (e: Exception) {
++            file.failWrite(stream)
++            throw e
++        }
++        check(file.openRead().use { it.readBytes().contentEquals(encoded) })
++    }
++
++    suspend fun apply(data: FullBackup, replace: Boolean, pass: CharArray) {
++        val local = data.sections.intersect(setOf(BackupSection.SETTINGS, BackupSection.SHORTCUTS))
++        val before = if (local.isEmpty()) null else capture(local)
++        if (before != null) checkpoint(before, pass)
++        withContext(NonCancellable + Dispatchers.IO) {
++            try {
++                applyLocal(data, replace)
++                data.links?.let { addLinks(it) }
++            } catch (e: Exception) {
++                if (before != null) applyLocal(before, true)
++                throw e
++            }
++        }
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt
+index e7c4b60..a27fc81 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/ShortcutArchive.kt
+@@ -12,6 +12,7 @@ import javax.crypto.spec.SecretKeySpec
+ /** Authenticated web links and a separate allowlist of display and download settings. This format never serializes browser credentials or cookies. */
+ internal object ShortcutArchive {
+     enum class Kind(val magic: Int) {
++        FULL(0x46424601),
+         LINKS(0x46425301),
+         SHELF(0x46425302),
+         LAUNCHER(0x46424C01),
+@@ -19,6 +20,7 @@ internal object ShortcutArchive {
+     }
+     private const val MAX_BYTES = 4 * 1024 * 1024
+     private const val LIMIT = 2000
++    private fun limit(kind: Kind) = if (kind == Kind.FULL) 16 * 1024 * 1024 else MAX_BYTES
+ 
+     internal fun validate(title: String, url: String) {
+         require(title.length <= 512 && url.length in 1..8192)
+@@ -63,7 +65,7 @@ internal object ShortcutArchive {
+     }
+ 
+     internal fun seal(raw: ByteArray, password: CharArray, kind: Kind): ByteArray {
+-        require(raw.size in 1..(MAX_BYTES - 48))
++        require(raw.size in 1..(limit(kind) - 48))
+         val random = SecureRandom()
+         val salt = ByteArray(16).also(random::nextBytes)
+         val iv = ByteArray(12).also(random::nextBytes)
+@@ -105,7 +107,7 @@ internal object ShortcutArchive {
+         while (true) {
+             val n = input.read(chunk)
+             if (n < 0) break
+-            require(n > 0 && body.size() + n <= MAX_BYTES - 32)
++            require(n > 0 && body.size() + n <= limit(kind) - 32)
+             body.write(chunk, 0, n)
+         }
+         return crypt(Cipher.DECRYPT_MODE, body.toByteArray(), password, salt, iv, kind)
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/downloads/DownloadsSettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/downloads/DownloadsSettingsFragment.kt
+index 133144a..8f343d7 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/downloads/DownloadsSettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/downloads/DownloadsSettingsFragment.kt
+@@ -110,16 +110,16 @@ class DownloadsSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPadded
+             setTitle(R.string.black_group_downloads)
+         }
+         screen.addPreference(category)
+-        lifecycleScope.launch {
+-            val prefs = withContext(Dispatchers.IO) {
+-                app.getSharedPreferences("black_tools", 0).also { it.contains("parts") }
++        val bind = mutableListOf<(android.content.SharedPreferences) -> Unit>()
++        fun number(key: String, title: Int, choices: List<Int>, default: Int) {
++            val row = Preference(ctx).apply {
++                isIconSpaceReserved = false
++                isEnabled = false
++                setTitle(title)
++                if (key == "parts") setSummary(R.string.black_parts_note)
+             }
+-            if (!isAdded || preferenceScreen !== screen) return@launch
+-            fun number(key: String, title: Int, choices: List<Int>, default: Int) {
+-                val row = Preference(ctx).apply {
+-                    isIconSpaceReserved = false
+-                    setTitle(title)
+-                }
++            category.addPreference(row)
++            bind.add { prefs ->
+                 fun refresh() {
+                     val value = prefs.getInt(key, default).takeIf { it in choices } ?: default
+                     row.summary = if (key == "parts") "$value · ${getString(R.string.black_parts_note)}" else value.toString()
+@@ -134,25 +134,36 @@ class DownloadsSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPadded
+                         }.show()
+                     true
+                 }
+-                category.addPreference(row)
++                row.isEnabled = true
+             }
+-            fun toggle(key: String, title: Int, description: Int) {
+-                category.addPreference(SwitchPreferenceCompat(ctx).apply {
+-                    isPersistent = false
+-                    isIconSpaceReserved = false
+-                    setTitle(title)
+-                    setSummary(description)
+-                    isChecked = prefs.getBoolean(key, false)
+-                    setOnPreferenceChangeListener { _, checked ->
+-                        prefs.edit().putBoolean(key, checked as Boolean).apply()
+-                        true
+-                    }
+-                })
++        }
++        fun toggle(key: String, title: Int, description: Int) {
++            val row = SwitchPreferenceCompat(ctx).apply {
++                isPersistent = false
++                isIconSpaceReserved = false
++                isEnabled = false
++                setTitle(title)
++                setSummary(description)
++            }
++            category.addPreference(row)
++            bind.add { prefs ->
++                row.isChecked = prefs.getBoolean(key, false)
++                row.setOnPreferenceChangeListener { _, checked ->
++                    prefs.edit().putBoolean(key, checked as Boolean).apply()
++                    true
++                }
++                row.isEnabled = true
+             }
+-            toggle("detectMedia", R.string.black_media, R.string.black_media_note)
+-            number("parallel", R.string.black_parallel, (1..4).toList(), 2)
+-            number("parts", R.string.black_parts, listOf(1, 2, 4, 8), 8)
+-            toggle("wifi", R.string.black_wifi, R.string.black_wifi_note)
++        }
++        number("parallel", R.string.black_parallel, (1..4).toList(), 2)
++        number("parts", R.string.black_parts, listOf(1, 2, 4, 8), 8)
++        toggle("wifi", R.string.black_wifi, R.string.black_wifi_note)
++        toggle("detectMedia", R.string.black_media, R.string.black_media_note)
++        lifecycleScope.launch {
++            val prefs = withContext(Dispatchers.IO) {
++                app.getSharedPreferences("black_tools", 0).also { it.contains("parts") }
++            }
++            if (isAdded && preferenceScreen === screen) bind.forEach { it(prefs) }
+         }
+     }
+ 
+@@ -173,20 +184,30 @@ class DownloadsSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPadded
+         }
+     }
+ 
+-    private fun updateDownloadsLocationSummary() {
+-        val preference = findPreference<Preference>(getString(R.string.pref_key_downloads_default_location))
++    private var locationJob: kotlinx.coroutines.Job? = null
+ 
+-        val storedLocation = requireComponents.settings.downloadsDefaultLocation
++    private fun updateDownloadsLocationSummary() {
++        locationJob?.cancel()
++        val preference = findPreference<Preference>(getString(R.string.pref_key_downloads_default_location)) ?: return
++        if (!preference.isShown) return
++        val fallbackLabel = getString(R.string.black_default)
++        val settings = requireComponents.settings
++        val stored = settings.downloadsDefaultLocation
+         val defaultLocation = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path
+-        val locationToFormat = storedLocation.ifNullOrEmpty { defaultLocation }
+-
+-        preference?.summary =
+-            try {
+-                downloadLocationFormatter.getFriendlyPath(locationToFormat)
+-            } catch (e: MissingUriPermission) {
+-                logger.warn("Resetting download location to default due to lost permissions.", e)
+-                requireComponents.settings.downloadsDefaultLocation = defaultLocation
+-                downloadLocationFormatter.getFriendlyPath(defaultLocation)
++        val target = stored.ifNullOrEmpty { defaultLocation }
++        locationJob = viewLifecycleOwner.lifecycleScope.launch {
++            val result = withContext(Dispatchers.IO) {
++                try {
++                    downloadLocationFormatter.getFriendlyPath(target) to false
++                } catch (_: MissingUriPermission) {
++                    downloadLocationFormatter.getFriendlyPath(defaultLocation) to true
++                } catch (_: SecurityException) {
++                    fallbackLabel to false
++                }
+             }
++            if (settings.downloadsDefaultLocation != stored) return@launch
++            if (result.second) settings.downloadsDefaultLocation = defaultLocation
++            preference.summary = result.first
++        }
+     }
+ }
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index 0ee203a..7b67ace 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -146,4 +146,27 @@
+     <string name="shelf_sort">مرتب‌سازی با نام</string>
+     <string name="shelf_manage">مدیریت</string>
+     <string name="shelf_invalid">عنوانی یکتا با ۱ تا ۱۲۸ نویسه انتخاب کنید.</string>
++    <string name="shelf_position">انتخاب جایگاه دسته</string>
++    <string name="black_full_save">پشتیبان‌گیری کامل</string>
++    <string name="black_full_load">بازیابی پشتیبان کامل</string>
++    <string name="black_previous">بازیابی تنظیمات و میانبرهای قبل از ریستور</string>
++    <string name="black_previous_note">آخرین نسخهٔ ایمنیِ تنظیمات یا میانبرهای تغییرکردهٔ این پروفایل. رمز آخرین بازیابی را وارد کنید. برای بازگشت کامل «جایگزینی» را بزنید.</string>
++    <string name="black_full_summary">یک فایل رمزگذاری‌شده برای این پروفایل، با امکان انتخاب بخش‌ها</string>
++    <string name="black_full_preview">پیش‌نمایش تعداد موارد و انتخاب ادغام یا جایگزینی</string>
++    <string name="black_full_note">رمز حداقل ۱۰ نویسه باشد. فقط فایل مطمئن را باز کنید. تنظیمات قابل انتقال و لینک‌ها ذخیره می‌شوند. گذرواژه‌های ورود، کوکی‌ها و تب‌های خصوصی ذخیره نمی‌شوند. لینک‌ها به نشانک تبدیل می‌شوند و میانبر گوشی نیاز به تأیید دارد.</string>
++    <string name="black_full_settings">تنظیمات مرورگر و دانلود</string>
++    <string name="black_full_pins">میانبرها، دسته‌ها و علاقه‌مندی‌ها</string>
++    <string name="black_full_links">لینک نشانک‌های موبایل و تب‌های عادی</string>
++    <string name="black_merge">ادغام</string>
++    <string name="black_replace">جایگزینی</string>
++    <string name="black_replace_warning">تنظیمات قابل انتقال یا میانبرهای انتخاب‌شدهٔ این پروفایل جایگزین شوند؟ موارد غایب در فایل حذف می‌شوند، حتی اگر فهرست خالی باشد. نسخهٔ ایمنی با رمز همین فایل ذخیره می‌شود. نشانک‌ها و میانبرهای گوشی فقط اضافه می‌شوند.</string>
++    <string name="black_select_one">حداقل یک بخش انتخاب کنید.</string>
++    <string name="black_full_saved">پشتیبان رمزگذاری‌شده ذخیره شد.</string>
++    <string name="black_full_working">در حال انتقال بخش‌های انتخاب‌شده…</string>
++    <string name="black_full_reading">در حال بررسی فایل و رمز…</string>
++    <string name="black_full_restored">بازیابی انجام شد. نسخهٔ ایمنی با همان رمز ذخیره شد. مرورگر را دوباره اجرا کنید.</string>
++    <string name="black_full_done">انتقال انجام شد. افزودن میانبرهای گوشی را جداگانه تأیید کنید.</string>
++    <string name="black_full_failed">انتقال ناموفق بود. رمز، فایل، فضای ذخیره‌سازی و محدودیت‌ها را بررسی کنید. برای فایل‌های قدیمی از گزینه‌های جداگانه استفاده کنید.</string>
++    <string name="black_single_save">پشتیبان‌گیری جداگانه</string>
++    <string name="black_single_load">بازیابی فایل جداگانه یا قدیمی</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index e594e4c..5fbaf1c 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -146,4 +146,27 @@
+     <string name="shelf_sort">Sort by name</string>
+     <string name="shelf_manage">Manage</string>
+     <string name="shelf_invalid">Choose a unique category name (1–128 characters).</string>
++    <string name="shelf_position">Move category to position</string>
++    <string name="black_full_save">Full Backup</string>
++    <string name="black_full_load">Restore full backup</string>
++    <string name="black_previous">Recover previous settings and shortcuts</string>
++    <string name="black_previous_note">Last local safety copy of changed settings or pins. Use the password of the last restore. Choose Replace for a full return.</string>
++    <string name="black_full_summary">One encrypted file for this profile. Choose what to include.</string>
++    <string name="black_full_preview">Review item counts before merging or replacing.</string>
++    <string name="black_full_note">Use a password of 10 or more characters. Includes portable preferences and web links. No passwords, cookies or private tabs. Use trusted files only. Links become bookmarks. Phone pins require confirmation.</string>
++    <string name="black_full_settings">Browser and download preferences</string>
++    <string name="black_full_pins">Shortcuts, categories and favorites</string>
++    <string name="black_full_links">Mobile bookmarks and regular tab links</string>
++    <string name="black_merge">Merge</string>
++    <string name="black_replace">Replace</string>
++    <string name="black_replace_warning">Replace the selected portable settings or pinned shortcuts in this profile, including with empty lists? Missing entries will be removed. A local safety copy uses this file’s password. Bookmarks and phone links are only added.</string>
++    <string name="black_select_one">Select at least one section.</string>
++    <string name="black_full_saved">Encrypted backup saved.</string>
++    <string name="black_full_working">Transferring selected data…</string>
++    <string name="black_full_reading">Checking the backup and password…</string>
++    <string name="black_full_restored">Restore complete. A safety copy was saved with the same password. Restart the browser.</string>
++    <string name="black_full_done">Transfer complete. Confirm any phone shortcuts separately.</string>
++    <string name="black_full_failed">Transfer failed. Check the file, password, storage and limits. Older files use the separate restore options.</string>
++    <string name="black_single_save">Back up an individual section</string>
++    <string name="black_single_load">Restore an individual or older backup</string>
+ </resources>
