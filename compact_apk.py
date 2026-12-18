@@ -39,7 +39,7 @@ def compact(src, dest):
                 raise ValueError(i.filename)
             if i.compress_type == zipfile.ZIP_DEFLATED and i.file_size >= 2048:
                 data = original.read(i)
-                level = 9 if len(data) > 24 * 1024**2 else 11
+                level = 12  # Release packaging favors size. Reuse the input if smaller.
                 ctx = lib.libdeflate_alloc_compressor(level)
                 if not ctx:
                     raise MemoryError()
