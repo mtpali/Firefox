@@ -1,0 +1,1320 @@
+diff --git a/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/TopSitesTest.kt b/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/TopSitesTest.kt
+index 2efd860..f864538 100644
+--- a/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/TopSitesTest.kt
++++ b/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/TopSitesTest.kt
+@@ -26,7 +26,6 @@ import org.mozilla.fenix.helpers.TestAssetHelper.getGenericAsset
+ import org.mozilla.fenix.helpers.TestHelper.mDevice
+ import org.mozilla.fenix.helpers.TestHelper.verifySnackBarText
+ import org.mozilla.fenix.helpers.TestHelper.waitForAppWindowToBeUpdated
+-import org.mozilla.fenix.helpers.TestHelper.waitUntilSnackbarGone
+ import org.mozilla.fenix.helpers.perf.DetectMemoryLeaksRule
+ import org.mozilla.fenix.ui.robots.browserScreen
+ import org.mozilla.fenix.ui.robots.homeScreen
+@@ -301,22 +300,10 @@ class TopSitesTest {
+                 val title = "Mozilla"
+                 val goodUrl = "https://www.mozilla.org/en-US/"
+                 val badUrl = "incorrectURL"
+-                val popularSite = "Facebook"
+             }
+ 
+         homeScreen(composeTestRule) {}
+             .clickAddShortcutButton {
+-                verifyAddToHomepageBottomSheet()
+-                clickOnPopularWebsite(websiteData.popularSite)
+-                verifySnackBarText(getStringResource(R.string.snackbar_added_to_shortcuts))
+-                waitUntilSnackbarGone()
+-                verifyExistingTopSitesList()
+-                verifyExistingTopSitesTabs(websiteData.popularSite)
+-            }
+-
+-        homeScreen(composeTestRule) {}
+-            .clickAddShortcutButton {}
+-            .clickAddWebsiteButton {
+                 verifyEnterAWebsiteUrlDialog()
+                 enterWebsiteUrl(websiteData.goodUrl)
+                 enterShortcutName(websiteData.title)
+@@ -324,8 +311,7 @@ class TopSitesTest {
+             }
+ 
+         homeScreen(composeTestRule) {}
+-            .clickAddShortcutButton {}
+-            .clickAddWebsiteButton {
++            .clickAddShortcutButton {
+                 verifyEnterAWebsiteUrlDialog()
+                 enterWebsiteUrl(websiteData.badUrl)
+                 enterShortcutName(websiteData.title)
+diff --git a/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/efficiency/pageObjects/HomePage.kt b/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/efficiency/pageObjects/HomePage.kt
+index 7d6c2a5..be52d74 100644
+--- a/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/efficiency/pageObjects/HomePage.kt
++++ b/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/efficiency/pageObjects/HomePage.kt
+@@ -4,11 +4,7 @@
+ 
+ package org.mozilla.fenix.ui.efficiency.pageObjects
+ 
+-import androidx.compose.ui.semantics.SemanticsProperties
+-import androidx.compose.ui.semantics.getOrNull
+ import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+-import androidx.compose.ui.test.onAllNodesWithTag
+-import androidx.compose.ui.test.onFirst
+ import org.mozilla.fenix.helpers.HomeActivityIntentTestRule
+ import org.mozilla.fenix.helpers.TestAssetHelper.waitingTimeShort
+ import org.mozilla.fenix.ui.efficiency.helpers.BasePage
+@@ -47,20 +43,6 @@ class HomePage(composeRule: AndroidComposeTestRule<HomeActivityIntentTestRule, *
+         throw UnsupportedOperationException("visitWebsite is not supported by ${this::class.simpleName}")
+     }
+ 
+-    /**
+-     * Read the title of the first popular-site suggestion in the "Add to homepage" bottom sheet. The suggestions are
+-     * data-driven (top-ranked Merino manifest domains minus the current top sites), so the title is unknown at
+-     * authoring time and must be read from the live cell. The title node lives inside the cell's merging clickable
+-     * container, so it is only addressable in the unmerged tree.
+-     */
+-    fun getFirstPopularSiteTitle(): String {
+-        composeRule.waitForIdle()
+-        val titleTag = HomeSelectors.ADD_TO_HOMEPAGE_BOTTOM_SHEET_POPULAR_SITES_ITEM_TITLE.value
+-        val node = composeRule.onAllNodesWithTag(titleTag, useUnmergedTree = true).onFirst().fetchSemanticsNode()
+-        return node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+-            ?: error("First popular site cell has no title text")
+-    }
+-
+     /**
+      * Switch the homepage into private browsing mode and confirm it took effect. The homepage private/normal button is
+      * a toggle, and the session may already be in either mode (state can leak from a prior test or run), so a single
+diff --git a/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/efficiency/selectors/HomeSelectors.kt b/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/efficiency/selectors/HomeSelectors.kt
+index 7467b17..734283d 100644
+--- a/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/efficiency/selectors/HomeSelectors.kt
++++ b/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/efficiency/selectors/HomeSelectors.kt
+@@ -23,7 +23,6 @@ object HomeSelectors : SelectorContainer {
+         PRIVATE_BROWSING_HOME_SCREEN,
+         TOP_SITE_ITEM,
+         HOME_SCREEN_UI,
+-        ADD_TO_HOMEPAGE_BOTTOM_SHEET,
+     }
+ 
+     val TOP_SITES_LIST =
+@@ -189,57 +188,18 @@ object HomeSelectors : SelectorContainer {
+             description = "Add shortcut button",
+         )
+ 
+-    val ADD_TO_HOMEPAGE_BOTTOM_SHEET_TITLE =
++    val MANUAL_SHORTCUT_TITLE =
+         Selector(
+             strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+-            value = getStringResource(R.string.homepage_shortcuts_add_to_homepage),
+-            description = "Add to homepage bottom sheet title",
+-            groups = setOf(Group.ADD_TO_HOMEPAGE_BOTTOM_SHEET),
++            value = getStringResource(R.string.homepage_shortcuts_add_website_title),
++            description = "Manual shortcut form title",
+         )
+ 
+-    val ADD_TO_HOMEPAGE_BOTTOM_SHEET_ADD_WEBSITE_BUTTON =
++    val MANUAL_SHORTCUT_NAME =
+         Selector(
+             strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+-            value = getStringResource(R.string.homepage_shortcuts_add_website),
+-            description = "Add to homepage bottom sheet add website button",
+-            groups = setOf(Group.ADD_TO_HOMEPAGE_BOTTOM_SHEET),
+-        )
+-
+-    val ADD_TO_HOMEPAGE_BOTTOM_SHEET_POPULAR_SITES_SECTION_TITLE =
+-        Selector(
+-            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+-            value = getStringResource(R.string.homepage_shortcuts_popular_sites),
+-            description = "Add to homepage bottom sheet popular sites title",
+-            groups = setOf(Group.ADD_TO_HOMEPAGE_BOTTOM_SHEET),
+-        )
+-
+-    // All popular-site cells. The suggestions are data-driven (top-ranked Merino manifest domains minus
+-    // the current top sites), so their titles are unstable and messy — count the tagged cells instead of
+-    // asserting individual titles. There are always POPULAR_SITES_LIMIT of them.
+-    val ADD_TO_HOMEPAGE_BOTTOM_SHEET_POPULAR_SITES =
+-        Selector(
+-            strategy = SelectorStrategy.COMPOSE_BY_TAG,
+-            value = "add.to.home.page.popular.site.item",
+-            description = "Add to homepage bottom sheet popular site cells",
+-        )
+-
+-    // A single popular-site cell, identified by its title. Matches the tagged clickable cell whose child
+-    // text is the title and resolves the cell container (not the bare title text node), mirroring
+-    // TOP_SITE_ITEM — so clicking it fires the cell's onClick.
+-    @Suppress("ktlint:standard:function-naming", "FunctionName")
+-    fun ADD_TO_HOMEPAGE_BOTTOM_SHEET_POPULAR_SITE_ITEM(popularSiteTitle: String = "") =
+-        Selector(
+-            strategy = SelectorStrategy.COMPOSE_ON_ALL_NODES_BY_TAG_WITH_CHILD_TEXT_ON_FIRST,
+-            value = "add.to.home.page.popular.site.item",
+-            secondaryValue = popularSiteTitle,
+-            description = "Add to homepage bottom sheet popular site cell with title: $popularSiteTitle",
+-        )
+-
+-    val ADD_TO_HOMEPAGE_BOTTOM_SHEET_POPULAR_SITES_ITEM_TITLE =
+-        Selector(
+-            strategy = SelectorStrategy.COMPOSE_BY_TAG_AND_TEXT,
+-            value = "add.to.home.page.popular.site.item.title",
+-            description = "Add to homepage bottom sheet popular site title",
++            value = getStringResource(R.string.shortcut_name_hint),
++            description = "Manual shortcut name",
+         )
+ 
+     // Snackbar shown on the homepage after a shortcut is added (same string as the browser-menu flow in
+diff --git a/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/efficiency/tests/ShortcutsTest.kt b/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/efficiency/tests/ShortcutsTest.kt
+index f924c86..dd4e42c 100644
+--- a/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/efficiency/tests/ShortcutsTest.kt
++++ b/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/efficiency/tests/ShortcutsTest.kt
+@@ -8,7 +8,6 @@ import org.junit.Test
+ import org.mozilla.fenix.customannotations.Critical
+ import org.mozilla.fenix.customannotations.SmokeTest
+ import org.mozilla.fenix.helpers.TestAssetHelper.getGenericAsset
+-import org.mozilla.fenix.home.topsites.middleware.POPULAR_SITES_LIMIT
+ import org.mozilla.fenix.ui.efficiency.helpers.BaseTest
+ import org.mozilla.fenix.ui.efficiency.selectors.BrowserPageSelectors
+ import org.mozilla.fenix.ui.efficiency.selectors.HomeSelectors
+@@ -39,24 +38,12 @@ class ShortcutsTest : BaseTest() {
+     // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/4227423
+     @Critical
+     @Test
+-    fun addPopularSiteAsShortcutTest() {
++    fun addShortcutOpensManualDialogTest() {
+         on.home
+             .navigateToPage()
+             .mozVerifyElementsByGroup(HomeSelectors.Group.TOP_SITES_COMPOSE)
+             .mozClick(HomeSelectors.ADD_SHORTCUT_BUTTON)
+-            .mozVerifyElementsByGroup(HomeSelectors.Group.ADD_TO_HOMEPAGE_BOTTOM_SHEET)
+-            .mozVerifyElementCount(
+-                HomeSelectors.ADD_TO_HOMEPAGE_BOTTOM_SHEET_POPULAR_SITES,
+-                count = POPULAR_SITES_LIMIT,
+-            )
+-
+-        // The suggestions are data-driven, so read the first one's title instead of hardcoding it. Tapping
+-        // the cell pins it as a top site and closes the sheet, then it must appear on the homepage.
+-        val firstPopularSiteTitle = on.home.getFirstPopularSiteTitle()
+-
+-        on.home
+-            .mozClick(HomeSelectors.ADD_TO_HOMEPAGE_BOTTOM_SHEET_POPULAR_SITE_ITEM(firstPopularSiteTitle))
+-            .mozVerify(HomeSelectors.ADDED_TO_SHORTCUTS_SNACKBAR_TEXT)
+-            .mozVerify(HomeSelectors.TOP_SITE_ITEM(firstPopularSiteTitle))
++            .mozVerify(HomeSelectors.MANUAL_SHORTCUT_TITLE)
++            .mozVerify(HomeSelectors.MANUAL_SHORTCUT_NAME)
+     }
+ }
+diff --git a/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/robots/HomeScreenRobot.kt b/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/robots/HomeScreenRobot.kt
+index 396cc37..fd9a917 100644
+--- a/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/robots/HomeScreenRobot.kt
++++ b/mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/robots/HomeScreenRobot.kt
+@@ -732,65 +732,6 @@ class HomeScreenRobot(private val composeTestRule: ComposeTestRule) {
+         )
+     }
+ 
+-    @OptIn(ExperimentalTestApi::class)
+-    fun verifyAddToHomepageBottomSheet() {
+-        composeTestRule.waitUntilAtLeastOneExists(
+-            hasText(getStringResource(R.string.homepage_shortcuts_add_to_homepage)),
+-            waitingTime,
+-        )
+-
+-        Log.i(TAG, "verifyAddToHomepageBottomSheet: Trying to verify the \"Add to homepage\" title is displayed")
+-        composeTestRule
+-            .onNodeWithText(getStringResource(R.string.homepage_shortcuts_add_to_homepage))
+-            .assertIsDisplayed()
+-        Log.i(TAG, "verifyAddToHomepageBottomSheet: Verified the \"Add to homepage\" title is displayed")
+-
+-        Log.i(TAG, "verifyAddToHomepageBottomSheet: Trying to verify the \"Add website\" option is displayed")
+-        composeTestRule.onNodeWithTag(TopSitesTestTag.ADD_WEBSITE).assertIsDisplayed()
+-        Log.i(TAG, "verifyAddToHomepageBottomSheet: Verified the \"Add website\" option is displayed")
+-
+-        Log.i(TAG, "verifyAddToHomepageBottomSheet: Trying to verify the \"Popular sites\" section header is displayed")
+-        composeTestRule.onNodeWithText(getStringResource(R.string.homepage_shortcuts_popular_sites)).assertIsDisplayed()
+-        Log.i(TAG, "verifyAddToHomepageBottomSheet: Verified the \"Popular sites\" section header is displayed")
+-
+-        Log.i(TAG, "verifyAddToHomepageBottomSheet: Trying to verify the \"Facebook\" popular site item is displayed")
+-        composeTestRule.onNodeWithText("Facebook").assertIsDisplayed()
+-        Log.i(TAG, "verifyAddToHomepageBottomSheet: Verified the \"Facebook\" popular site item is displayed")
+-    }
+-
+-    fun clickOnPopularWebsite(siteName: String) {
+-        Log.i(TAG, "clickOnPopularWebsite: Waiting for bottom sheet animations to settle")
+-        composeTestRule.waitForIdle()
+-
+-        for (i in 1..RETRY_COUNT) {
+-            try {
+-                Log.i(TAG, "clickOnPopularWebsite: Started try #$i")
+-                Log.i(TAG, "clickOnPopularWebsite: Trying to click the '$siteName' popular site item")
+-
+-                composeTestRule.onNodeWithText(siteName).performClick()
+-
+-                Log.i(TAG, "clickOnPopularWebsite: Successfully clicked the '$siteName' popular site item")
+-                composeTestRule.waitForIdle()
+-                break
+-            } catch (e: AssertionError) {
+-                Log.i(TAG, "clickOnPopularWebsite: AssertionError caught, executing fallback methods")
+-                if (i == RETRY_COUNT) {
+-                    throw e
+-                } else {
+-                    Log.i(TAG, "clickOnPopularWebsite: Trying to swipe up the bottom sheet drag handle")
+-                    composeTestRule.onNodeWithContentDescription("Drag handle", ignoreCase = true).performTouchInput {
+-                        swipeUp()
+-                    }
+-                    Log.i(TAG, "clickOnPopularWebsite: Swiped up the bottom sheet drag handle")
+-
+-                    Log.i(TAG, "clickOnPopularWebsite: Waiting for device to be idle")
+-                    composeTestRule.waitForIdle()
+-                    Log.i(TAG, "clickOnPopularWebsite: Waited for device to be idle")
+-                }
+-            }
+-        }
+-    }
+-
+     @OptIn(ExperimentalTestApi::class)
+     fun verifyEnterAWebsiteUrlDialog() {
+         composeTestRule.waitUntilAtLeastOneExists(
+@@ -1205,16 +1146,6 @@ class HomeScreenRobot(private val composeTestRule: ComposeTestRule) {
+             HomeScreenRobot(composeTestRule).interact()
+             return Transition(composeTestRule)
+         }
+-
+-        @OptIn(ExperimentalTestApi::class)
+-        fun clickAddWebsiteButton(interact: HomeScreenRobot.() -> Unit): Transition {
+-            Log.i(TAG, "clickAddWebsiteButton: Trying to click the \"Add website\" button")
+-            composeTestRule.onNodeWithTag(TopSitesTestTag.ADD_WEBSITE, useUnmergedTree = true).performClick()
+-            Log.i(TAG, "clickAddWebsiteButton: Clicked the \"Add website\" button")
+-
+-            HomeScreenRobot(composeTestRule).interact()
+-            return Transition(composeTestRule)
+-        }
+     }
+ }
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/AddShortcutTelemetry.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/AddShortcutTelemetry.kt
+index ab8d010..a66f94f 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/AddShortcutTelemetry.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/AddShortcutTelemetry.kt
+@@ -10,9 +10,6 @@ package org.mozilla.fenix.home.topsites
+  * @property value The value reported in the `source` event extras.
+  */
+ enum class AddShortcutSource(val value: String) {
+-    /** The shortcut was added from a user selection in the popular sites list. */
+-    POPULAR("popular"),
+-
+     /** The shortcut was manually added by the user. */
+     MANUAL("manual"),
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutBoard.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutBoard.kt
+index 8c1ec4e..3213cc5 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutBoard.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/topsites/ShortcutBoard.kt
+@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.geometry.Offset
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.input.pointer.pointerInput
++import androidx.compose.ui.platform.testTag
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextAlign
+@@ -101,7 +102,7 @@ internal fun ShortcutBoard(
+     Column(if (library) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
+         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+             if (mode == BoardMode.OPEN) {
+-                TextButton(onClick = onAdd) { Text("＋ " + stringResource(R.string.shelf_add), color = color) }
++                TextButton(onClick = onAdd, modifier = Modifier.testTag(TopSitesTestTag.ADD_SHORTCUT_TITLE)) { Text("＋ " + stringResource(R.string.shelf_add), color = color) }
+                 TextButton(onClick = { stars = !stars }) {
+                     Text(if (stars) "★ " + stringResource(R.string.shelf_all) else "☆ " + stringResource(R.string.shelf_stars),
+                         color = color, maxLines = 1, fontSize = 13.sp, overflow = TextOverflow.Ellipsis)
+@@ -215,7 +216,7 @@ internal fun ShortcutBoard(
+                             }
+                         } else Modifier
+                         Box(
+-                            Modifier.fillMaxWidth().background(
++                            Modifier.fillMaxWidth().testTag(TopSitesTestTag.TOP_SITE_ITEM_ROOT).background(
+                                 color.copy(alpha = if (id != null && target == id) 0.29f else if (marked) 0.15f else 0f),
+                                 RoundedCornerShape(10.dp),
+                             ).then(drag).combinedClickable(
+@@ -245,7 +246,7 @@ internal fun ShortcutBoard(
+                                     TopSiteFavicon(site, 22.dp)
+                                     Spacer(Modifier.width(10.dp))
+                                     Column(Modifier.weight(1f)) {
+-                                        Text(title, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
++                                        Text(title, modifier = Modifier.testTag(TopSitesTestTag.TOP_SITE_TITLE), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+                                         Text(domain + suffix, color = color.copy(alpha = 0.72f), fontSize = 12.sp,
+                                             maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                     }
+@@ -260,7 +261,7 @@ internal fun ShortcutBoard(
+                                     horizontalAlignment = Alignment.CenterHorizontally) {
+                                     TopSiteFavicon(site, 36.dp)
+                                     Spacer(Modifier.height(6.dp))
+-                                    Text(title + suffix, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis,
++                                    Text(title + suffix, modifier = Modifier.testTag(TopSitesTestTag.TOP_SITE_TITLE), color = color, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                         textAlign = TextAlign.Center, fontSize = 12.sp, lineHeight = 16.sp)
+                                 }
+                             }
+diff --git a/mobile/android/fenix/app/src/main/res/values-ar/strings.xml b/mobile/android/fenix/app/src/main/res/values-ar/strings.xml
+index 7538bd8..71e5a75 100644
+--- a/mobile/android/fenix/app/src/main/res/values-ar/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-ar/strings.xml
+@@ -3289,8 +3289,6 @@
+   <string name="homepage_shortcuts_add_shortcut">أضِف اختصارًا</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">أدخل عنوان URL للموقع الإلكتروني</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">المواقع الشائعة</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">الاختصارات</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-bg/strings.xml b/mobile/android/fenix/app/src/main/res/values-bg/strings.xml
+index b618e26..bf0abcc 100644
+--- a/mobile/android/fenix/app/src/main/res/values-bg/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-bg/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Добавяне на уебсайт</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Въведете URL адрес на страница</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Популярни сайтове</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Бързи клавиши</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-bqi/strings.xml b/mobile/android/fenix/app/src/main/res/values-bqi/strings.xml
+index 9f55e7e..221f3cd 100644
+--- a/mobile/android/fenix/app/src/main/res/values-bqi/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-bqi/strings.xml
+@@ -3614,8 +3614,6 @@
+   <string name="homepage_shortcuts_add_website">ٱووردن وبگه</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">ی نشۊوی اینترنتی بزنین</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">سایتا خاستنی</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">ره نهنگا</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-ca/strings.xml b/mobile/android/fenix/app/src/main/res/values-ca/strings.xml
+index bc44c72..097832b 100644
+--- a/mobile/android/fenix/app/src/main/res/values-ca/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-ca/strings.xml
+@@ -3614,8 +3614,6 @@
+   <string name="homepage_shortcuts_add_website">Afegeix un lloc web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Escriviu l’URL d’un lloc web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Llocs populars</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Dreceres</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-cak/strings.xml b/mobile/android/fenix/app/src/main/res/values-cak/strings.xml
+index 8f05754..6d197f4 100644
+--- a/mobile/android/fenix/app/src/main/res/values-cak/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-cak/strings.xml
+@@ -3308,8 +3308,6 @@
+   <string name="homepage_shortcuts_add_website">Titz\'aqatisäx ruxaq ajk\'am</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Tatz\'ib\'aj jun ajk\'am ruxaq URL</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Tz\'etel taq ruxaq</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Chojmin Okem</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-co/strings.xml b/mobile/android/fenix/app/src/main/res/values-co/strings.xml
+index 92845e3..78dc30b 100644
+--- a/mobile/android/fenix/app/src/main/res/values-co/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-co/strings.xml
+@@ -3507,8 +3507,6 @@
+   <string name="homepage_shortcuts_add_website">Aghjunghje un situ web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Stampittate l’indirizzu d’un situ web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Siti pupulari</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Accurtatoghji</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-cs/strings.xml b/mobile/android/fenix/app/src/main/res/values-cs/strings.xml
+index da2da88..43921ad 100644
+--- a/mobile/android/fenix/app/src/main/res/values-cs/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-cs/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Přidat webovou stránku</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Zadejte URL adresu webové stránky</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Populární stránky</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Zkratky</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-cy/strings.xml b/mobile/android/fenix/app/src/main/res/values-cy/strings.xml
+index 52d1283..6695c60 100644
+--- a/mobile/android/fenix/app/src/main/res/values-cy/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-cy/strings.xml
+@@ -3650,8 +3650,6 @@
+   <string name="homepage_shortcuts_add_website">Ychwanegu gwefan</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Rhowch URL Gwefan</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Gwefannau poblogaidd</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Llwybrau byr</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-da/strings.xml b/mobile/android/fenix/app/src/main/res/values-da/strings.xml
+index ee98cbe..e833dbb 100644
+--- a/mobile/android/fenix/app/src/main/res/values-da/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-da/strings.xml
+@@ -3606,8 +3606,6 @@
+   <string name="homepage_shortcuts_add_website">Tilføj websted</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Indtast en webadresse</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Populære websteder</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Genveje</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-de/strings.xml b/mobile/android/fenix/app/src/main/res/values-de/strings.xml
+index 455644b..a009762 100644
+--- a/mobile/android/fenix/app/src/main/res/values-de/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-de/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Website hinzufügen</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Geben Sie eine Website-URL ein</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Beliebte Websites</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Verknüpfungen</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-dsb/strings.xml b/mobile/android/fenix/app/src/main/res/values-dsb/strings.xml
+index 0141a39..48981d6 100644
+--- a/mobile/android/fenix/app/src/main/res/values-dsb/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-dsb/strings.xml
+@@ -3636,8 +3636,6 @@
+   <string name="homepage_shortcuts_add_website">Websedło pśidaś</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Zapódajśo URL websedła</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Woblubowane sedła</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Zwězanja</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-el/strings.xml b/mobile/android/fenix/app/src/main/res/values-el/strings.xml
+index 73d52c6..c2e9010 100644
+--- a/mobile/android/fenix/app/src/main/res/values-el/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-el/strings.xml
+@@ -3575,8 +3575,6 @@
+   <string name="homepage_shortcuts_add_website">Προσθήκη ιστοτόπου</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Εισαγάγετε μια διεύθυνση URL ιστότοπου</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Δημοφιλείς ιστότοποι</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Συντομεύσεις</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-en-rCA/strings.xml b/mobile/android/fenix/app/src/main/res/values-en-rCA/strings.xml
+index a4558e8..76b6780 100644
+--- a/mobile/android/fenix/app/src/main/res/values-en-rCA/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-en-rCA/strings.xml
+@@ -3614,8 +3614,6 @@
+   <string name="homepage_shortcuts_add_website">Add website</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Enter a Website URL</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Popular sites</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Shortcuts</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-en-rGB/strings.xml b/mobile/android/fenix/app/src/main/res/values-en-rGB/strings.xml
+index d077f14..4c07c8a 100644
+--- a/mobile/android/fenix/app/src/main/res/values-en-rGB/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-en-rGB/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Add web site</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Enter a Web site URL</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Popular sites</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Shortcuts</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-eo/strings.xml b/mobile/android/fenix/app/src/main/res/values-eo/strings.xml
+index 9aab47f..c2d236d 100644
+--- a/mobile/android/fenix/app/src/main/res/values-eo/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-eo/strings.xml
+@@ -3451,8 +3451,6 @@
+   <string name="homepage_shortcuts_add_website">Aldoni retejon</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Enigu validan retadreson</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Popularaj retejoj</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Ŝparvojoj</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-es-rAR/strings.xml b/mobile/android/fenix/app/src/main/res/values-es-rAR/strings.xml
+index 465094e..9616f6e 100644
+--- a/mobile/android/fenix/app/src/main/res/values-es-rAR/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-es-rAR/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Agregar sitio web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Ingresar la URL de un sitio web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Sitios populares</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Accesos directos</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-es-rCL/strings.xml b/mobile/android/fenix/app/src/main/res/values-es-rCL/strings.xml
+index 0227adf..4cf9bd6 100644
+--- a/mobile/android/fenix/app/src/main/res/values-es-rCL/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-es-rCL/strings.xml
+@@ -3515,8 +3515,6 @@
+   <string name="homepage_shortcuts_add_website">Añadir sitio web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Ingresa una URL válida</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Sitios populares</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Atajos</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-es-rES/strings.xml b/mobile/android/fenix/app/src/main/res/values-es-rES/strings.xml
+index 9e88c32..685a19b 100644
+--- a/mobile/android/fenix/app/src/main/res/values-es-rES/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-es-rES/strings.xml
+@@ -3614,8 +3614,6 @@
+   <string name="homepage_shortcuts_add_website">Añadir sitio web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Introduce la URL de un sitio web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Sitios populares</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Accesos directos</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-es-rMX/strings.xml b/mobile/android/fenix/app/src/main/res/values-es-rMX/strings.xml
+index 4b07932..b40cdf7 100644
+--- a/mobile/android/fenix/app/src/main/res/values-es-rMX/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-es-rMX/strings.xml
+@@ -3608,8 +3608,6 @@
+   <string name="homepage_shortcuts_add_website">Agregar sitio web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Ingresa la dirección de un sitio web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Sitios populares</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Accesos directos</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-es/strings.xml b/mobile/android/fenix/app/src/main/res/values-es/strings.xml
+index 056adb2..a98c33c 100644
+--- a/mobile/android/fenix/app/src/main/res/values-es/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-es/strings.xml
+@@ -3614,8 +3614,6 @@
+   <string name="homepage_shortcuts_add_website">Añadir sitio web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Introduce la URL de un sitio web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Sitios populares</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Accesos directos</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-eu/strings.xml b/mobile/android/fenix/app/src/main/res/values-eu/strings.xml
+index 4f15a87..5161a20 100644
+--- a/mobile/android/fenix/app/src/main/res/values-eu/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-eu/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Gehitu webgunea</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Idatzi webgunearen URLa</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Gune ezagunak</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Lasterbideak</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/strings.xml b/mobile/android/fenix/app/src/main/res/values-fa/strings.xml
+index b386404..cd7c218 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/strings.xml
+@@ -3609,8 +3609,6 @@
+   <string name="homepage_shortcuts_add_website">افزودن وبگاه</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">نشانی وبگاه را وارد کنید</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">وبگاه‌های پرطرفدار</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">میان‌برها</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-fi/strings.xml b/mobile/android/fenix/app/src/main/res/values-fi/strings.xml
+index 28b5a9d..c7add4b 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fi/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fi/strings.xml
+@@ -3545,8 +3545,6 @@
+   <string name="homepage_shortcuts_add_website">Lisää verkkosivusto</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Anna verkkosivuston osoite</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Suositut sivustot</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Pikavalinnat</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-fr/strings.xml b/mobile/android/fenix/app/src/main/res/values-fr/strings.xml
+index be6a261..e2c5246 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fr/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fr/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Ajouter un site web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Saisir l’adresse d’un site web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Sites populaires</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Raccourcis</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-fur/strings.xml b/mobile/android/fenix/app/src/main/res/values-fur/strings.xml
+index 5693630..8e5cbc6 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fur/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fur/strings.xml
+@@ -3197,8 +3197,6 @@
+   <string name="homepage_shortcuts_add_website">Zonte sît web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Inserî l’URL di un sît web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Sîts popolârs</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Scurtis</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-fy-rNL/strings.xml b/mobile/android/fenix/app/src/main/res/values-fy-rNL/strings.xml
+index 9c0ad5c..c42b646 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fy-rNL/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fy-rNL/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Website tafoegje</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Fier in website-URL yn</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Populêre websites</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Fluchkeppelingen</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-ga-rIE/strings.xml b/mobile/android/fenix/app/src/main/res/values-ga-rIE/strings.xml
+index f2e32cc..0097013 100644
+--- a/mobile/android/fenix/app/src/main/res/values-ga-rIE/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-ga-rIE/strings.xml
+@@ -768,6 +768,4 @@
+     which navigates the user to a screen displaying all the shortcuts.
+   -->
+   <string name="homepage_shortcuts_show_all_content_description">Taispeáin gach aicearra</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Suíomhanna ardéilimh</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values-gl/strings.xml b/mobile/android/fenix/app/src/main/res/values-gl/strings.xml
+index 7514ac8..8085393 100644
+--- a/mobile/android/fenix/app/src/main/res/values-gl/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-gl/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Engadir sitio web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Introduza un URL do sitio web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Sitios populares</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Atallos</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-gn/strings.xml b/mobile/android/fenix/app/src/main/res/values-gn/strings.xml
+index 0e96940..d872bed 100644
+--- a/mobile/android/fenix/app/src/main/res/values-gn/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-gn/strings.xml
+@@ -3553,8 +3553,6 @@
+   <string name="homepage_shortcuts_add_website">Embojuaju ñanduti rogue</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Ehai URL ñanduti rogue rehegua</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Tenda ojekuaavéva</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Jeike pya’eha</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-hi-rIN/strings.xml b/mobile/android/fenix/app/src/main/res/values-hi-rIN/strings.xml
+index 4de9b34..d6d3fb6 100644
+--- a/mobile/android/fenix/app/src/main/res/values-hi-rIN/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-hi-rIN/strings.xml
+@@ -3545,8 +3545,6 @@
+   <string name="homepage_shortcuts_add_website">वेबसाइट जोड़ें</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">वेबसाइट URL डालें</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">लोकप्रिय साइटें</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">शॉर्टकट</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-hr/strings.xml b/mobile/android/fenix/app/src/main/res/values-hr/strings.xml
+index 66ece73..a8feece 100644
+--- a/mobile/android/fenix/app/src/main/res/values-hr/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-hr/strings.xml
+@@ -3623,8 +3623,6 @@
+   <string name="homepage_shortcuts_add_website">Dodaj web stranicu</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Upiši URL jedne web-stranice</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Popularne stranice</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Prečaci</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-hsb/strings.xml b/mobile/android/fenix/app/src/main/res/values-hsb/strings.xml
+index 8ee1655..c9a7d53 100644
+--- a/mobile/android/fenix/app/src/main/res/values-hsb/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-hsb/strings.xml
+@@ -3636,8 +3636,6 @@
+   <string name="homepage_shortcuts_add_website">Websydło přidać</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Zapodajće URL websydła</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Woblubowane sydła</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Zwjazanja</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-hu/strings.xml b/mobile/android/fenix/app/src/main/res/values-hu/strings.xml
+index d7f8249..b872c92 100644
+--- a/mobile/android/fenix/app/src/main/res/values-hu/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-hu/strings.xml
+@@ -3616,8 +3616,6 @@
+   <string name="homepage_shortcuts_add_website">Webhely hozzáadása</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Adjon meg egy webhelycímet</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Népszerű oldalak</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Indítóikonok</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-hy-rAM/strings.xml b/mobile/android/fenix/app/src/main/res/values-hy-rAM/strings.xml
+index cf32625..85aeece 100644
+--- a/mobile/android/fenix/app/src/main/res/values-hy-rAM/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-hy-rAM/strings.xml
+@@ -3614,8 +3614,6 @@
+   <string name="homepage_shortcuts_add_website">Հավելել կայք</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Մուտքագրեք կայքի URL-ը</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Հայտնի կայքեր</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Դյուրանցումներ</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-ia/strings.xml b/mobile/android/fenix/app/src/main/res/values-ia/strings.xml
+index e6687f1..2034daf 100644
+--- a/mobile/android/fenix/app/src/main/res/values-ia/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-ia/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Adder sito web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Inserer le adresse de un sito web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Sitos popular</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Accessos directe</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-in/strings.xml b/mobile/android/fenix/app/src/main/res/values-in/strings.xml
+index 3931aa3..b798974 100644
+--- a/mobile/android/fenix/app/src/main/res/values-in/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-in/strings.xml
+@@ -3466,8 +3466,6 @@
+   <string name="homepage_shortcuts_add_website">Tambahkan situs web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Masukkan URL Situs Web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Situs populer</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Pintasan</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-is/strings.xml b/mobile/android/fenix/app/src/main/res/values-is/strings.xml
+index 5a7b3ae..cc1f5d5 100644
+--- a/mobile/android/fenix/app/src/main/res/values-is/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-is/strings.xml
+@@ -3431,8 +3431,6 @@
+   <string name="homepage_shortcuts_add_website">Bæta við vefsvæði</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Settu inn slóð á vef</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Vinsæl vefsvæði</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Flýtileiðir</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-it/strings.xml b/mobile/android/fenix/app/src/main/res/values-it/strings.xml
+index 4a72be4..b561b75 100644
+--- a/mobile/android/fenix/app/src/main/res/values-it/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-it/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Aggiungi sito web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Inserire l’URL di un sito web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Siti popolari</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Scorciatoie</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-iw/strings.xml b/mobile/android/fenix/app/src/main/res/values-iw/strings.xml
+index 573ebce..7fdad20 100644
+--- a/mobile/android/fenix/app/src/main/res/values-iw/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-iw/strings.xml
+@@ -3627,8 +3627,6 @@
+   <string name="homepage_shortcuts_add_website">הוספת אתר</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">נא להכניס כתובת אתר</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">אתרים נפוצים</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">קיצורי דרך</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-ja/strings.xml b/mobile/android/fenix/app/src/main/res/values-ja/strings.xml
+index 17d6552..52d0556 100644
+--- a/mobile/android/fenix/app/src/main/res/values-ja/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-ja/strings.xml
+@@ -3558,8 +3558,6 @@
+   <string name="homepage_shortcuts_add_website">ウェブサイトを追加</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">ウェブサイトの URL を入力してください</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">人気サイト</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">ショートカット</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-ka/strings.xml b/mobile/android/fenix/app/src/main/res/values-ka/strings.xml
+index 9613a5a..c3fc159 100644
+--- a/mobile/android/fenix/app/src/main/res/values-ka/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-ka/strings.xml
+@@ -3616,8 +3616,6 @@
+   <string name="homepage_shortcuts_add_website">საიტის დამატება</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">შეიყვანეთ ვებსაიტის ბმული</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">სასურველი საიტები</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">მალსახმობები</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-kk/strings.xml b/mobile/android/fenix/app/src/main/res/values-kk/strings.xml
+index c10c296..7ca76f6 100644
+--- a/mobile/android/fenix/app/src/main/res/values-kk/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-kk/strings.xml
+@@ -3614,8 +3614,6 @@
+   <string name="homepage_shortcuts_add_website">Веб-сайтты қосу</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Веб-сайт URL адресін енгізіңіз</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Танымал сайттар</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Жарлықтар</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-kmr/strings.xml b/mobile/android/fenix/app/src/main/res/values-kmr/strings.xml
+index 5c7bf7f..63f8ba2 100644
+--- a/mobile/android/fenix/app/src/main/res/values-kmr/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-kmr/strings.xml
+@@ -3419,8 +3419,6 @@
+   <string name="homepage_shortcuts_add_website">Malperê lê zêde bike</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">URL-yeke Malperê binivîse</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Malperên populer</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Kurterê</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-ko/strings.xml b/mobile/android/fenix/app/src/main/res/values-ko/strings.xml
+index f06e313..ab5a24c 100644
+--- a/mobile/android/fenix/app/src/main/res/values-ko/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-ko/strings.xml
+@@ -3615,8 +3615,6 @@
+   <string name="homepage_shortcuts_add_website">웹 사이트 추가</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">웹 사이트 URL 입력</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">인기 사이트</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">바로 가기</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-ml/strings.xml b/mobile/android/fenix/app/src/main/res/values-ml/strings.xml
+index ec48c91..326b79b 100644
+--- a/mobile/android/fenix/app/src/main/res/values-ml/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-ml/strings.xml
+@@ -2986,8 +2986,6 @@
+   <string name="homepage_shortcuts_add_website">വെബ്ബിടം ചേൎക്കുക</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">വെബ്ബിടവിലാസം നല്കുക</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">പ്രിയപ്പെട്ട വെബ്ബിടങ്ങൾ</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">കുറുക്കുവഴികൾ</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-nb-rNO/strings.xml b/mobile/android/fenix/app/src/main/res/values-nb-rNO/strings.xml
+index 02b04b3..cf815e6 100644
+--- a/mobile/android/fenix/app/src/main/res/values-nb-rNO/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-nb-rNO/strings.xml
+@@ -3614,8 +3614,6 @@
+   <string name="homepage_shortcuts_add_website">Legg til nettsted</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Skriv inn en nettstedsadresse</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Populære nettsteder</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Snarveier</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-nl/strings.xml b/mobile/android/fenix/app/src/main/res/values-nl/strings.xml
+index d9c4868..1bec032 100644
+--- a/mobile/android/fenix/app/src/main/res/values-nl/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-nl/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Website toevoegen</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Voer een website-URL in</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Populaire websites</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Snelkoppelingen</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-nn-rNO/strings.xml b/mobile/android/fenix/app/src/main/res/values-nn-rNO/strings.xml
+index 19dabcd..71ec089 100644
+--- a/mobile/android/fenix/app/src/main/res/values-nn-rNO/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-nn-rNO/strings.xml
+@@ -3592,8 +3592,6 @@
+   <string name="homepage_shortcuts_add_website">Legg til nettstad</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Skriv inn ei nettstadadresse</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Populære nettstadar</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Snarvegar</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-pa-rIN/strings.xml b/mobile/android/fenix/app/src/main/res/values-pa-rIN/strings.xml
+index f161980..2e7e366 100644
+--- a/mobile/android/fenix/app/src/main/res/values-pa-rIN/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-pa-rIN/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">ਵੈੱਬਸਾਈਟ ਨੂੰ ਜੋੜੋ</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">ਇੱਕ ਵੈੱਬਸਾਈਟ URL ਦਿਓ</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">ਹਰਮਨਪਿਆਰੀਆਂ ਸਾਈਟਾਂ</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">ਸ਼ਾਰਟਕੱਟ</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-pl/strings.xml b/mobile/android/fenix/app/src/main/res/values-pl/strings.xml
+index ec234f6..21d9c4c 100644
+--- a/mobile/android/fenix/app/src/main/res/values-pl/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-pl/strings.xml
+@@ -3613,8 +3613,6 @@
+   <string name="homepage_shortcuts_add_website">Dodaj witrynę</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Wpisz adres witryny</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Popularne witryny</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Skróty</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-pt-rBR/strings.xml b/mobile/android/fenix/app/src/main/res/values-pt-rBR/strings.xml
+index c77766a..f34d2dc 100644
+--- a/mobile/android/fenix/app/src/main/res/values-pt-rBR/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-pt-rBR/strings.xml
+@@ -3614,8 +3614,6 @@
+   <string name="homepage_shortcuts_add_website">Adicionar site</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Digite a URL de um site</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Sites populares</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Atalhos</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-pt-rPT/strings.xml b/mobile/android/fenix/app/src/main/res/values-pt-rPT/strings.xml
+index 878b446..42dc542 100644
+--- a/mobile/android/fenix/app/src/main/res/values-pt-rPT/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-pt-rPT/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Adicionar site</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Introduza um URL de um site</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Sites populares</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Atalhos</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-rm/strings.xml b/mobile/android/fenix/app/src/main/res/values-rm/strings.xml
+index 039d721..ec0706e 100644
+--- a/mobile/android/fenix/app/src/main/res/values-rm/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-rm/strings.xml
+@@ -3197,8 +3197,6 @@
+   <string name="homepage_shortcuts_add_website">Agiuntar ina website</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Endatar in URL da website valid</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Websites popularas</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Scursanidas</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-ro/strings.xml b/mobile/android/fenix/app/src/main/res/values-ro/strings.xml
+index 103dec0..9537365 100644
+--- a/mobile/android/fenix/app/src/main/res/values-ro/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-ro/strings.xml
+@@ -3621,8 +3621,6 @@
+   <string name="homepage_shortcuts_add_website">Adaugă site web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Introdu adresa URL a unui site web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Site-uri populare</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Comenzi rapide</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-ru/strings.xml b/mobile/android/fenix/app/src/main/res/values-ru/strings.xml
+index d51cd71..fd15063 100644
+--- a/mobile/android/fenix/app/src/main/res/values-ru/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-ru/strings.xml
+@@ -3629,8 +3629,6 @@
+   <string name="homepage_shortcuts_add_website">Добавить веб-сайт</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Введите URL веб-сайта</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Популярные сайты</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Ярлыки</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-sat/strings.xml b/mobile/android/fenix/app/src/main/res/values-sat/strings.xml
+index 461f958..12defa1 100644
+--- a/mobile/android/fenix/app/src/main/res/values-sat/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-sat/strings.xml
+@@ -3333,8 +3333,6 @@
+   <string name="homepage_shortcuts_add_website">ᱣᱮᱵᱽᱥᱟᱭᱤᱴ ᱥᱮᱞᱮᱫ ᱢᱮ</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">ᱢᱤᱫ ᱣᱮᱵᱽᱥᱟᱭᱤᱴ URL ᱟᱫᱮᱨ ᱢᱮ</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">ᱧᱩᱛᱩᱢᱟᱱ ᱥᱟᱭᱤᱴ</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">ᱠᱷᱟᱴᱚᱢᱟᱪᱷᱟ ᱠᱚ</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-sc/strings.xml b/mobile/android/fenix/app/src/main/res/values-sc/strings.xml
+index cd70b72..97a3b47 100644
+--- a/mobile/android/fenix/app/src/main/res/values-sc/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-sc/strings.xml
+@@ -2859,8 +2859,6 @@
+   <string name="homepage_shortcuts_add_website">Agiunghe unu situ web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Inserta s’URL de unu situ web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Sitos populares</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Curtzadòrgios</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-sk/strings.xml b/mobile/android/fenix/app/src/main/res/values-sk/strings.xml
+index fbbd25f..7507062 100644
+--- a/mobile/android/fenix/app/src/main/res/values-sk/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-sk/strings.xml
+@@ -3629,8 +3629,6 @@
+   <string name="homepage_shortcuts_add_website">Pridať webovú stránku</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Zadajte adres URL webovej stránky</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Populárne stránky</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Skratky</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-skr/strings.xml b/mobile/android/fenix/app/src/main/res/values-skr/strings.xml
+index 3234eb0..626e2f1 100644
+--- a/mobile/android/fenix/app/src/main/res/values-skr/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-skr/strings.xml
+@@ -3425,8 +3425,6 @@
+   <string name="homepage_shortcuts_add_website">ویب سائٹ شامل کرو</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">ویب سائٹ دا URL لکھو</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">مشہور ویب سائٹاں</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">شارٹ کٹ</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-sl/strings.xml b/mobile/android/fenix/app/src/main/res/values-sl/strings.xml
+index 73e1e33..eb67a04 100644
+--- a/mobile/android/fenix/app/src/main/res/values-sl/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-sl/strings.xml
+@@ -3505,8 +3505,6 @@
+   <string name="homepage_shortcuts_add_website">Dodaj spletno stran</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Vnesite naslov spletnega mesta</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Priljubljene strani</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Bližnjice</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-sq/strings.xml b/mobile/android/fenix/app/src/main/res/values-sq/strings.xml
+index 972c1fc..8176f7e 100644
+--- a/mobile/android/fenix/app/src/main/res/values-sq/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-sq/strings.xml
+@@ -3608,8 +3608,6 @@
+   <string name="homepage_shortcuts_add_website">Shtoni sajt</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Jepni një URL Sajti</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Sajte popullore</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Shkurtore</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-sr/strings.xml b/mobile/android/fenix/app/src/main/res/values-sr/strings.xml
+index ffabf51..cc6e896 100644
+--- a/mobile/android/fenix/app/src/main/res/values-sr/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-sr/strings.xml
+@@ -3365,8 +3365,6 @@
+   <string name="homepage_shortcuts_add_website">Додај веб страницу</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Унесите адресу веб странице</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Популарне веб странице</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Пречице</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-sv-rSE/strings.xml b/mobile/android/fenix/app/src/main/res/values-sv-rSE/strings.xml
+index f211691..0c81810 100644
+--- a/mobile/android/fenix/app/src/main/res/values-sv-rSE/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-sv-rSE/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Lägg till webbplats</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Ange en webbplatsadress</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Populära webbplatser</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Genvägar</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-tg/strings.xml b/mobile/android/fenix/app/src/main/res/values-tg/strings.xml
+index 5389285..efe3274 100644
+--- a/mobile/android/fenix/app/src/main/res/values-tg/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-tg/strings.xml
+@@ -3464,8 +3464,6 @@
+   <string name="homepage_shortcuts_add_website">Илова кардани сомона</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Нишонии «URL»-и сомонаро ворид намоед</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Сомонаҳои машҳур</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Миёнбурҳо</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-th/strings.xml b/mobile/android/fenix/app/src/main/res/values-th/strings.xml
+index fa9b977..d63269a 100644
+--- a/mobile/android/fenix/app/src/main/res/values-th/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-th/strings.xml
+@@ -3326,8 +3326,6 @@
+   <string name="homepage_shortcuts_add_website">เพิ่มเว็บไซต์</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">ป้อน URL ของเว็บไซต์</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">เว็บไซต์ยอดนิยม</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">ทางลัด</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-tr/strings.xml b/mobile/android/fenix/app/src/main/res/values-tr/strings.xml
+index 4f6869f..0acc824 100644
+--- a/mobile/android/fenix/app/src/main/res/values-tr/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-tr/strings.xml
+@@ -3622,8 +3622,6 @@
+   <string name="homepage_shortcuts_add_website">Web sitesi ekle</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Bir site adresi girin</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Popüler siteler</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Kısayollar</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-ug/strings.xml b/mobile/android/fenix/app/src/main/res/values-ug/strings.xml
+index b495a6a..6aa6240 100644
+--- a/mobile/android/fenix/app/src/main/res/values-ug/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-ug/strings.xml
+@@ -3564,8 +3564,6 @@
+   <string name="homepage_shortcuts_add_website">تور بېكەت قوش</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">تور بېكەت ئۇلانمىسى كىرگۈزۈلىدۇ</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">ئالقىشلىق تور بېكەت</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">تېزلەتمە</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-uk/strings.xml b/mobile/android/fenix/app/src/main/res/values-uk/strings.xml
+index 0132c9c..55d4dca 100644
+--- a/mobile/android/fenix/app/src/main/res/values-uk/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-uk/strings.xml
+@@ -3426,8 +3426,6 @@
+   <string name="homepage_shortcuts_add_website">Додати вебсайт</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Введіть URL-адресу вебсайту</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Популярні сайти</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Ярлики</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-vi/strings.xml b/mobile/android/fenix/app/src/main/res/values-vi/strings.xml
+index 0226ef5..b199197 100644
+--- a/mobile/android/fenix/app/src/main/res/values-vi/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-vi/strings.xml
+@@ -3474,8 +3474,6 @@
+   <string name="homepage_shortcuts_add_website">Thêm trang web</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">Nhập URL trang web</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">Trang web phổ biến</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">Lối tắt</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-zh-rCN/strings.xml b/mobile/android/fenix/app/src/main/res/values-zh-rCN/strings.xml
+index 1755d7a..1564cd8 100644
+--- a/mobile/android/fenix/app/src/main/res/values-zh-rCN/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-zh-rCN/strings.xml
+@@ -3516,8 +3516,6 @@
+   <string name="homepage_shortcuts_add_website">添加网站</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">输入网址</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">热门网站</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">快捷方式</string>
+   <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/main/res/values-zh-rTW/strings.xml b/mobile/android/fenix/app/src/main/res/values-zh-rTW/strings.xml
+index df227f3..060c644 100644
+--- a/mobile/android/fenix/app/src/main/res/values-zh-rTW/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values-zh-rTW/strings.xml
+@@ -3617,8 +3617,6 @@
+   <string name="homepage_shortcuts_add_website">新增網站</string>
+   <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+   <string name="homepage_shortcuts_add_website_title">輸入網站網址</string>
+-  <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-  <string name="homepage_shortcuts_popular_sites">熱門網站</string>
+   <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+   <string name="top_sites_toggle_top_recent_sites_4">捷徑</string>
+   <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
+diff --git a/mobile/android/fenix/app/src/main/res/values/strings.xml b/mobile/android/fenix/app/src/main/res/values/strings.xml
+index 30ec554..71fa95f 100644
+--- a/mobile/android/fenix/app/src/main/res/values/strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values/strings.xml
+@@ -3308,8 +3308,6 @@
+     <string name="homepage_shortcuts_add_website">Add website</string>
+     <!-- Title text for the "Enter a Website URL" dialog for adding a shortcut. -->
+     <string name="homepage_shortcuts_add_website_title">Enter a Website URL</string>
+-    <!-- Title for the "Popular sites" section in the "Add to homepage" bottom sheet. -->
+-    <string name="homepage_shortcuts_popular_sites">Popular sites</string>
+     <!-- Label for the preference to show the shortcuts for the most visited top sites on the homepage -->
+     <string name="top_sites_toggle_top_recent_sites_4">Shortcuts</string>
+     <!-- Title text displayed in the rename top site dialog. -->
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/middleware/HomeTelemetryMiddlewareTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/middleware/HomeTelemetryMiddlewareTest.kt
+index 5a5c566..57d927b 100644
+--- a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/middleware/HomeTelemetryMiddlewareTest.kt
++++ b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/middleware/HomeTelemetryMiddlewareTest.kt
+@@ -208,14 +208,14 @@ class HomeTelemetryMiddlewareTest {
+         store.dispatch(
+             ShortcutAction.ShortcutAdded(
+                 url = "https://www.mozilla.org",
+-                source = AddShortcutSource.POPULAR,
++                source = AddShortcutSource.MANUAL,
+                 entryPoint = AddShortcutEntryPoint.SHORTCUTS_LIBRARY,
+             )
+         )
+ 
+         val event = TopSites.add.testGetValue()!!
+         assertEquals(1, event.size)
+-        assertEquals(AddShortcutSource.POPULAR.value, event.single().extra!!["source"])
++        assertEquals(AddShortcutSource.MANUAL.value, event.single().extra!!["source"])
+         assertEquals(AddShortcutEntryPoint.SHORTCUTS_LIBRARY.value, event.single().extra!!["entry_point"])
+     }
+ 
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/topsites/middleware/ShortcutsMiddlewareTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/topsites/middleware/ShortcutsMiddlewareTest.kt
+index 0a9f9a8..b22736a 100644
+--- a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/topsites/middleware/ShortcutsMiddlewareTest.kt
++++ b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/home/topsites/middleware/ShortcutsMiddlewareTest.kt
+@@ -78,11 +78,11 @@ class ShortcutsMiddlewareTest {
+ 
+             val title = "Firefox"
+             val url = "https://firefox.com"
+-            store.dispatch(ShortcutsAction.SaveShortcut(title = title, url = url, source = AddShortcutSource.POPULAR))
++            store.dispatch(ShortcutsAction.SaveShortcut(title = title, url = url, source = AddShortcutSource.MANUAL))
+ 
+             coVerify { topSitesUseCases.addPinnedSites(title = title, url = url) }
+             captureMiddleware.assertLastAction(ShortcutAction.ShortcutAdded::class) { action ->
+-                assertEquals(AddShortcutSource.POPULAR, action.source)
++                assertEquals(AddShortcutSource.MANUAL, action.source)
+                 assertEquals(AddShortcutEntryPoint.SHORTCUTS_LIBRARY, action.entryPoint)
+             }
+             shortcutsCaptureMiddleware.assertLastAction(ShortcutsAction.CloseDialog::class)

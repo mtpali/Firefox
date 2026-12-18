@@ -16,6 +16,16 @@ class ShortcutBoardTests(unittest.TestCase):
                 self.assertNotIn(word, text, path)
         self.assertIn("ChooseGroup(", (pins / "ui/AddShortcutDialog.kt").read_text())
 
+    def test_suggestion_resources_removed(self):
+        for path in (MAIN / "res").glob("values*/strings.xml"):
+            self.assertNotIn("homepage_shortcuts_popular_sites", path.read_text(), str(path))
+        self.assertNotIn('POPULAR("popular")', (pins / "AddShortcutTelemetry.kt").read_text())
+        ui = MAIN.parent / "androidTest/java/org/mozilla/fenix/ui"
+        test = (ui / "efficiency/tests/ShortcutsTest.kt").read_text()
+        self.assertNotIn("POPULAR_SITES_LIMIT", test)
+        self.assertIn("MANUAL_SHORTCUT_TITLE", test)
+        self.assertIn("MANUAL_SHORTCUT_NAME", test)
+
     def test_shared_library(self):
         self.assertIn("library = true", (pins / "ui/ShortcutsScreen.kt").read_text())
         self.assertIn("ShortcutBoard(", (pins / "TopSites.kt").read_text())

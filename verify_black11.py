@@ -1,6 +1,8 @@
 """Verify the optimized stable ARM64 build, including the v9 media and v10 profile controls."""
 from argparse import ArgumentParser
+import os
 from pathlib import Path
+import subprocess
 from zipfile import ZipFile
 from verify_black8 import verify
 
@@ -10,6 +12,13 @@ if __name__ == "__main__":
     parser.add_argument("--cert")
     args = parser.parse_args()
     verify(args.apk, args.cert, version=11)
+    aapt = Path(os.environ["ANDROID_HOME"]) / "build-tools/37.0.0/aapt2"
+    resources = subprocess.check_output([aapt, "dump", "resources", args.apk])
+    if b"string/homepage_shortcuts_popular_sites" in resources:
+        raise ValueError("Unexpected suggested-site label in resources")
+    for key in ("shelf_launch", "shelf_group", "shelf_move", "shelf_stars", "shelf_search"):
+        if ("string/" + key).encode() not in resources:
+            raise ValueError("Missing organizer resource " + key)
     markers = {b'home.shortcutShelf.v1', b'mozilla.components.feature.pwa.VIEW_PWA', b'cleanup.', b'black_profiles', b'black_profile_catalog', b'shared_prefs', b'.xml.bak'}
     with ZipFile(args.apk) as archive:
         for path in archive.namelist():
