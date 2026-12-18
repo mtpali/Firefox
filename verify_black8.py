@@ -14,7 +14,9 @@ def verify(apk, cert=None, version=8):
         require(set(manifest["permissions"]) == {"geckoViewAddons", "nativeMessaging",
                                                  "nativeMessagingFromContent"}, "Unexpected permissions")
         script = z.read(prefix + "playing.js")
-        for token in (b"playing", b"event.isTrusted", b"element.mediaKeys", b"blackPlayingMedia"):
+        guards = (b"e.isTrusted", b"el.mediaKeys", b"blocked.has(el)") if version == 9 else (
+            b"event.isTrusted", b"element.mediaKeys")
+        for token in (b"playing", *guards, b"blackPlayingMedia"):
             require(token in script, token)
         wanted = {b"detectMedia", b"blackPlayingMedia", b"pref_key_ip_protection_settings",
                   b"resource://android/assets/extensions/blackmedia/", b"ipProtectionFragment"}
