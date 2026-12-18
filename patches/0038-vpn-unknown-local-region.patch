@@ -1,0 +1,22 @@
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/ipprotection/store/FenixIPProtectionEligibilityStorage.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/ipprotection/store/FenixIPProtectionEligibilityStorage.kt
+index 37b413c..4636e26 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/ipprotection/store/FenixIPProtectionEligibilityStorage.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/ipprotection/store/FenixIPProtectionEligibilityStorage.kt
+@@ -16,6 +16,7 @@ import mozilla.components.browser.state.search.RegionState
+ import mozilla.components.browser.state.store.BrowserStore
+ import mozilla.components.feature.ipprotection.storage.IPProtectionEligibilityStorage
+ import mozilla.components.feature.ipprotection.store.state.EligibilityStatus
++import org.mozilla.fenix.BuildConfig
+ import org.mozilla.fenix.nimbus.FxNimbus
+ import org.mozilla.fenix.settings.registerOnSharedPreferenceChangeListener
+ 
+@@ -47,6 +48,9 @@ class FenixIPProtectionEligibilityStorage(
+                         secretOverride -> EligibilityStatus.Eligible
+                         !nimbus.enabled -> EligibilityStatus.Ineligible
+                         region == null -> EligibilityStatus.Unknown
++                        // Tokenless personal builds use LocationService.default(), which only ever returns XX.
++                        // Match local developer builds without changing a known region or server authorization.
++                        BuildConfig.MLS_TOKEN.isEmpty() && region.home == "XX" -> EligibilityStatus.Eligible
+                         region.home in nimbus.allowedRegions -> EligibilityStatus.Eligible
+                         else -> EligibilityStatus.UnsupportedRegion
+                     }

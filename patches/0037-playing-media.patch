@@ -1,0 +1,200 @@
+diff --git a/mobile/android/fenix/app/src/main/assets/extensions/blackmedia/manifest.json b/mobile/android/fenix/app/src/main/assets/extensions/blackmedia/manifest.json
+new file mode 100644
+index 0000000..31cdd73
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/assets/extensions/blackmedia/manifest.json
+@@ -0,0 +1,15 @@
++{
++  "manifest_version": 2,
++  "name": "Playing media",
++  "version": "1.0.0",
++  "browser_specific_settings": { "gecko": { "id": "playing-media@firefoxblack.local" } },
++  "content_scripts": [
++    {
++      "matches": ["https://*/*"],
++      "js": ["playing.js"],
++      "all_frames": false,
++      "run_at": "document_start"
++    }
++  ],
++  "permissions": ["geckoViewAddons", "nativeMessaging", "nativeMessagingFromContent"]
++}
+diff --git a/mobile/android/fenix/app/src/main/assets/extensions/blackmedia/playing.js b/mobile/android/fenix/app/src/main/assets/extensions/blackmedia/playing.js
+new file mode 100644
+index 0000000..fe524fe
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/assets/extensions/blackmedia/playing.js
+@@ -0,0 +1,32 @@
++// Only inspect the media element that actually starts playing. No request interception.
++(() => {
++  "use strict";
++  const recent = new WeakMap();
++  const port = "blackPlayingMedia";
++  const direct = /\.(mp4|m4v|webm|mov|ogv|mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i;
++  document.addEventListener("playing", async event => {
++    const element = event.target;
++    if (!event.isTrusted || !(element instanceof HTMLMediaElement) ||
++        document.hidden || !element.isConnected || element.paused || element.mediaKeys ||
++        element.srcObject || !element.currentSrc || element.currentSrc.length > 8192) return;
++    try {
++      const file = new URL(element.currentSrc);
++      if (file.protocol !== "https:" || file.username || file.password ||
++          !direct.test(file.pathname)) return;
++      const previous = recent.get(element);
++      if (previous && previous.src === file.href && Date.now() - previous.time < 10000) return;
++      const page = location.href.split("#")[0];
++      // A paused, private, background or disabled browser has no active handler.
++      if (await browser.runtime.sendNativeMessage(port, { check: true }) !== true) return;
++      if (element.currentSrc !== file.href || element.paused || !element.isConnected ||
++          element.mediaKeys || document.hidden || page !== location.href.split("#")[0]) return;
++      recent.set(element, { src: file.href, time: Date.now() });
++      file.hash = "";
++      await browser.runtime.sendNativeMessage(port, {
++        page, url: file.href, audio: element.localName === "audio"
++      });
++    } catch {
++      // An inactive session intentionally has no receiver.
++    }
++  }, true);
++})();
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browser/BaseBrowserFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browser/BaseBrowserFragment.kt
+index 96b3c8c..946c3f0 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browser/BaseBrowserFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browser/BaseBrowserFragment.kt
+@@ -449,6 +449,7 @@ abstract class BaseBrowserFragment :
+         val profilerStartTime = requireComponents.core.engine.profiler?.getProfilerTime()
+ 
+         initializeUI(view)
++        if (customTabSessionId == null) PlayingMedia.bind(this, view)
+ 
+         appLinksFeature.set(
+             feature =
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browser/PlayingMedia.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browser/PlayingMedia.kt
+new file mode 100644
+index 0000000..1e76cad
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/browser/PlayingMedia.kt
+@@ -0,0 +1,123 @@
++package org.mozilla.fenix.browser
++
++import android.view.View
++import androidx.lifecycle.Lifecycle
++import androidx.lifecycle.lifecycleScope
++import androidx.lifecycle.repeatOnLifecycle
++import com.google.android.material.snackbar.Snackbar
++import java.net.URI
++import kotlinx.coroutines.CompletableDeferred
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.awaitCancellation
++import kotlinx.coroutines.flow.collectLatest
++import kotlinx.coroutines.flow.distinctUntilChanged
++import kotlinx.coroutines.flow.map
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++import mozilla.components.browser.state.action.ContentAction
++import mozilla.components.browser.state.selector.selectedTab
++import mozilla.components.browser.state.state.content.DownloadState
++import mozilla.components.concept.engine.EngineSession
++import mozilla.components.concept.engine.webextension.MessageHandler
++import mozilla.components.support.webextensions.BuiltInWebExtensionController
++import org.json.JSONObject
++import org.mozilla.fenix.R
++import org.mozilla.fenix.ext.requireComponents
++import org.mozilla.fenix.settings.downloads.DownloadLocationManager
++
++/** The receiver is only active in a resumed browser, never in private or custom tabs. */
++internal object PlayingMedia {
++    private val idle = object : MessageHandler {
++        override fun onMessage(message: Any, source: EngineSession?): Any = false
++    }
++    private val types = mapOf(
++        "mp4" to "video/mp4", "m4v" to "video/mp4", "webm" to "video/webm",
++        "mov" to "video/quicktime", "ogv" to "video/ogg", "mp3" to "audio/mpeg",
++        "m4a" to "audio/mp4", "aac" to "audio/aac", "ogg" to "audio/ogg",
++        "oga" to "audio/ogg", "opus" to "audio/ogg", "wav" to "audio/wav", "flac" to "audio/flac",
++    )
++
++    fun bind(host: BaseBrowserFragment, view: View) {
++        val owner = host.viewLifecycleOwner
++        val components = host.requireComponents
++        val app = view.context.applicationContext
++        val store = components.core.store
++        owner.lifecycleScope.launch {
++            owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
++                val prefs = withContext(Dispatchers.IO) {
++                    app.getSharedPreferences("black_tools", 0).also { it.contains("detectMedia") }
++                }
++                if (!prefs.getBoolean("detectMedia", false)) return@repeatOnLifecycle
++                val controller = BuiltInWebExtensionController(
++                    "playing-media@firefoxblack.local",
++                    "resource://android/assets/extensions/blackmedia/",
++                    "blackPlayingMedia",
++                )
++                val ready = CompletableDeferred<Boolean>()
++                controller.install(components.core.engine, { ready.complete(true) }, { ready.complete(false) })
++                if (!ready.await()) return@repeatOnLifecycle
++                store.stateFlow.map { state ->
++                    state.selectedTab?.takeUnless { it.content.private }?.let {
++                        Triple(it.id, it.engineState.engineSession, it.content.url.substringBefore('#'))
++                    }
++                }.distinctUntilChanged().collectLatest { selected ->
++                    val engine = selected?.second ?: return@collectLatest
++                    val page = selected.third
++                    if (!page.startsWith("https://")) return@collectLatest
++                    var bar: Snackbar? = null
++                    fun active(): Boolean {
++                        val tab = store.state.selectedTab ?: return false
++                        return owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
++                            tab.id == selected.first && !tab.content.private &&
++                            tab.engineState.engineSession === engine && tab.content.url.substringBefore('#') == page &&
++                            prefs.getBoolean("detectMedia", false)
++                    }
++                    val receiver = object : MessageHandler {
++                        override fun onMessage(message: Any, source: EngineSession?): Any {
++                            if (source !== engine || message !is JSONObject || !active()) return false
++                            if (message.optBoolean("check")) return true
++                            if (message.optString("page") != page) return false
++                            val url = message.optString("url")
++                            if (url.length !in 1..8192) return false
++                            val uri = runCatching { URI(url) }.getOrNull() ?: return false
++                            val domain = uri.host ?: return false
++                            if (uri.scheme != "https" || uri.rawUserInfo != null || uri.fragment != null) return false
++                            val ext = uri.rawPath.substringAfterLast('.', "").lowercase()
++                            var type = types[ext] ?: return false
++                            if (message.optBoolean("audio")) {
++                                if (ext == "mp4") type = "audio/mp4"
++                                if (ext == "webm") type = "audio/webm"
++                            }
++                            val label = if (type.startsWith("audio/")) R.string.black_media_audio else R.string.black_media_video
++                            val text = view.context.getString(label, domain)
++                            bar?.dismiss()
++                            bar = Snackbar.make(view, text, 12000).setAction(R.string.black_media_save) {
++                                if (!active()) return@setAction
++                                owner.lifecycleScope.launch {
++                                    val directory = withContext(Dispatchers.IO) {
++                                        DownloadLocationManager(components.settings, app.contentResolver).defaultLocation
++                                    }
++                                    if (active() && store.state.selectedTab?.content?.download == null) {
++                                        val download = DownloadState(
++                                            url = url, contentType = type, directoryPath = directory,
++                                            sessionId = selected.first, skipConfirmation = false,
++                                        )
++                                        store.dispatch(ContentAction.UpdateDownloadAction(selected.first, download))
++                                    }
++                                }
++                            }.also { it.show() }
++                            return true
++                        }
++                    }
++                    controller.registerContentMessageHandler(engine, receiver)
++                    try {
++                        awaitCancellation()
++                    } finally {
++                        bar?.dismiss()
++                        controller.registerContentMessageHandler(engine, idle)
++                    }
++                }
++            }
++        }
++    }
++}

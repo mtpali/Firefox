@@ -41,7 +41,9 @@ class BlackFiveTest(unittest.TestCase):
 
     def test_sections(self):
         src = (JAVA / "settings/BlackTools.kt").read_text()
-        for section in ("profiles", "downloads", "browser", "phone", "backup"):
+        for section in ("profiles", "browser", "phone", "backup"):
             self.assertIn("R.string.black_group_" + section, src)
+        self.assertNotIn("R.string.black_group_downloads", src)
+        self.assertIn("R.string.black_group_downloads", (JAVA / "settings/downloads/DownloadsSettingsFragment.kt").read_text())
         self.assertIn("row.isVisible = expanded == section", src)
         self.assertNotIn('number("speed"', src)

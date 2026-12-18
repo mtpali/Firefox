@@ -21,6 +21,6 @@ python3 "$root/compact_apk.py" "$src" "$work/compressed.apk"
   --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
   --v4-signing-enabled false --out "$work/signed.apk" "$work/aligned.apk"
 python3 "$root/compact_apk.py" --compare "$src" "$work/signed.apk"
-python3 "$root/verify_black7.py" --cert "$SIGNER_SHA256" "$work/signed.apk"
+python3 "$root/verify_black8.py" --cert "$SIGNER_SHA256" "$work/signed.apk"
 mv "$work/signed.apk" "$dest"
 sha256sum "$dest"

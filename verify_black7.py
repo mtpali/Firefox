@@ -11,14 +11,14 @@ from verify_black import inspect
 from verify_black3 import require
 
 
-def verify_release(apk, expected_cert=None):
+def verify_release(apk, expected_cert=None, version=7):
     tools = Path(os.environ["ANDROID_HOME"]) / "build-tools/37.0.0"
-    inspect(apk, version=7, release=True)
+    inspect(apk, version=version, release=True)
     def dump(*args):
         return subprocess.check_output([tools / "aapt2", "dump", *args, apk], text=True)
     info = dump("badging")
     manifest = dump("xmltree", "--file", "AndroidManifest.xml")
-    require("versionCode='7'" in info and "versionName='162.0.1-black.7'" in info, "Wrong version")
+    require(f"versionCode='{version}'" in info and f"versionName='162.0.1-black.{version}'" in info, "Wrong version")
     require("minSdkVersion:'26'" in info, "Minimum Android API changed")
     require("application-debuggable" not in info, "Debug package")
     for attr in ("testOnly", "debuggable", "allowBackup"):

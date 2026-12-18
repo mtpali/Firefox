@@ -1,0 +1,376 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index b73c9d7..ae280af 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -53,8 +53,8 @@ android {
+         applicationId "com.firefoxblack.browser.stable"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+-        versionCode 7
+-        versionName "162.0.1-black.7"
++        versionCode 8
++        versionName "162.0.1-black.8"
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         testInstrumentationRunnerArguments clearPackageData: 'true'
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FeatureFlags.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FeatureFlags.kt
+index dd13cf1..c9f9639 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FeatureFlags.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FeatureFlags.kt
+@@ -25,5 +25,5 @@ object FeatureFlags {
+      *
+      * ⚠️ DO NOT MODIFY THIS FLAG IN PRODUCTION.
+      */
+-    val onboardingFeatureEnabled = !Config.channel.isDebug
++    val onboardingFeatureEnabled = false
+ }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt
+index bf83c68..c2678a2 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt
+@@ -612,10 +612,6 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
+                 }
+ 
+         if (!shouldShowOnboarding) {
+-            lifecycleScope.launch(IO) {
+-                showFullscreenMessageIfNeeded(applicationContext)
+-            }
+-
+             // Unless the activity is recreated, navigate to home first (without rendering it)
+             // to add it to the back stack.
+             if (savedInstanceState == null) {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/HomeFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/HomeFragment.kt
+index 0ca1980..81afc8e 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/HomeFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/home/HomeFragment.kt
+@@ -574,18 +574,15 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
+         lensFeature = LensFeature.register(this, lensLauncher, lensCameraPermissionLauncher)
+ 
+         initStoriesState()
+-        initMessagingFeature(view = view)
+         initTopSitesBinding(view = view)
+         initRecentTabsListFeature(view = view)
+         initBookmarksFeature(view = view)
+         initSwipeToSwitchTabs(view)
+         initHistoryMetadataFeature(view = view)
+         initThumbnailsFeature(view = view)
+-        initReviewPromptBinding(view = view)
+         initTabsCleanupFeature(view = view)
+         initSnackbarBinding(view = view)
+         initIpProtectionBindings(view = view)
+-        initContinuousOnboardingFeature()
+ 
+         if (requireComponents.settings.shouldShowTabGroupsStrip) {
+             tabGroupsStripStore.dispatch(TabGroupsStripAction.InitializeDataObservation)
+@@ -1234,7 +1231,6 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
+         // update it manually here.
+         components.useCases.sessionUseCases.updateLastAccess()
+ 
+-        evaluateMessagesForMicrosurvey(components)
+ 
+         BiometricAuthenticationManager.biometricAuthenticationNeededInfo.shouldShowAuthenticationPrompt = true
+         BiometricAuthenticationManager.biometricAuthenticationNeededInfo.authenticationStatus =
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+index 1f36bbb..f70d8a8 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackOptions.kt
+@@ -62,12 +62,12 @@ internal class BlackOptions(private val host: PreferenceFragmentCompat) {
+             setTitle(R.string.app_name)
+             order = -100
+         }
+-        // Attach the five lightweight headers before the adapter takes its first snapshot.
++        // Attach the four lightweight headers before the adapter takes its first snapshot.
+         screen.addPreference(category)
+         val app = context.applicationContext
+         BlackGroups(category) { group, section ->
+             host.lifecycleScope.launch {
+-                if (section == R.string.black_group_browser || section == R.string.black_group_downloads) {
++                if (section == R.string.black_group_browser) {
+                     withContext(Dispatchers.IO) {
+                         app.getSharedPreferences("black_tools", 0).contains("list")
+                         if (section == R.string.black_group_browser) app.components.settings.preferences.contains(FPP)
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
+index e13d417..ead19aa 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/BlackTools.kt
+@@ -45,27 +45,12 @@ internal class BlackTools(private val host: PreferenceFragmentCompat, private va
+         group.add(entry, title)
+     }
+ 
+-    private fun number(key: String, title: Int, values: List<Int>, default: Int) {
+-        val names = values.map { it.toString() }
+-        row(title, names[values.indexOf(prefs.getInt(key, default)).coerceAtLeast(0)]) { entry ->
+-            dialog(title).setItems(names.toTypedArray()) { _, i ->
+-                prefs.edit().putInt(key, values[i]).apply()
+-                entry.summary = names[i]
+-                if (key == "parallel") toast(R.string.black_restart)
+-            }.show()
+-        }
+-    }
+-
+     fun install(section: Int) {
+         if (section == R.string.black_group_profiles) {
+             row(R.string.black_profiles, org.mozilla.fenix.black.BlackProfiles.label(context)) {
+                 org.mozilla.fenix.black.BlackProfiles.show(host)
+             }
+             row(R.string.black_spaces, context.getString(R.string.black_spaces_note)) { spaces() }
+-        } else if (section == R.string.black_group_downloads) {
+-            number("parallel", R.string.black_parallel, (1..4).toList(), 2)
+-            number("parts", R.string.black_parts, listOf(1, 2, 4, 8), 8)
+-            toggle("wifi", R.string.black_wifi, R.string.black_wifi_note)
+         } else if (section == R.string.black_group_browser) {
+             val system = context.getString(R.string.black_default)
+             row(R.string.black_timezone, prefs.getString("zone", null) ?: system) { entry ->
+@@ -159,7 +144,7 @@ internal class BlackGroups(
+ ) {
+     private val requested = mutableSetOf<Int>()
+     private val sections = listOf(
+-        R.string.black_group_profiles, R.string.black_group_downloads, R.string.black_group_browser,
++        R.string.black_group_profiles, R.string.black_group_browser,
+         R.string.black_group_phone, R.string.black_group_backup,
+     )
+     private val headers = mutableMapOf<Int, Preference>()
+@@ -179,7 +164,6 @@ internal class BlackGroups(
+                 }
+             }
+             headers[title] = header
+-            if (title == R.string.black_group_downloads) header.setSummary(R.string.black_parts_note)
+             parent.addPreference(header)
+         }
+         refresh()
+@@ -197,7 +181,6 @@ internal class BlackGroups(
+     fun add(row: Preference, title: Int) {
+         val section = when (title) {
+             R.string.black_profiles, R.string.black_spaces -> R.string.black_group_profiles
+-            R.string.black_parts, R.string.black_parallel, R.string.black_wifi -> R.string.black_group_downloads
+             R.string.black_pin_export, R.string.black_pin_import, R.string.black_pin_migrate -> R.string.black_group_phone
+             R.string.black_links, R.string.black_restore_links, R.string.black_export, R.string.black_import,
+             R.string.black_options_save, R.string.black_options_load -> R.string.black_group_backup
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
+index f2f8736..476f39b 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
+@@ -47,7 +47,7 @@ import mozilla.components.concept.sync.OAuthAccount
+ import mozilla.components.concept.sync.Profile
+ import mozilla.components.feature.addons.ui.AddonFilePicker
+ import mozilla.components.feature.ipprotection.store.IPProtectionStore
+-import mozilla.components.feature.ipprotection.store.state.isEligible
++import mozilla.components.feature.ipprotection.store.state.EligibilityStatus
+ import mozilla.components.service.fxrelay.eligibility.Eligible
+ import mozilla.components.support.base.feature.ViewBoundFeatureWrapper
+ import mozilla.components.support.ktx.android.view.showKeyboard
+@@ -442,6 +442,19 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+                 }
+ 
+                 resources.getString(R.string.pref_key_ip_protection_settings) -> {
++                    val reason = when (requireComponents.ipProtection.store.state.eligibilityStatus) {
++                        EligibilityStatus.Eligible -> null
++                        EligibilityStatus.Unknown -> R.string.black_vpn_wait
++                        EligibilityStatus.UnsupportedRegion -> R.string.black_vpn_region
++                        EligibilityStatus.Ineligible -> R.string.black_vpn_unavailable
++                    }
++                    if (reason != null) {
++                        MaterialAlertDialogBuilder(requireContext())
++                            .setTitle(R.string.preferences_ip_protection_title_2)
++                            .setMessage(reason)
++                            .setPositiveButton(android.R.string.ok, null).show()
++                        return true
++                    }
+                     Vpn.settingsPageTapped.record(Vpn.SettingsPageTappedExtra(entrypoint = "Settings"))
+                     SettingsFragmentDirections.actionSettingsFragmentToIpProtectionFragment(
+                         entrypoint = FenixFxAEntryPoint.IPProtectionSettings
+@@ -862,7 +875,8 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+     @VisibleForTesting
+     internal fun setupIPProtectionPreferences(ipProtectionStore: IPProtectionStore) {
+         findPreference<IPProtectionPreference>(getPreferenceKey(R.string.pref_key_ip_protection_settings))?.apply {
+-            isVisible = ipProtectionStore.state.isEligible
++            // The region can still be loading when the settings screen opens.
++            isVisible = true
+             showBetaBadge = FxNimbus.features.ipProtection.value().showBetaBadge
+         }
+     }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/downloads/DownloadsSettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/downloads/DownloadsSettingsFragment.kt
+index 85a0709..133144a 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/downloads/DownloadsSettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/downloads/DownloadsSettingsFragment.kt
+@@ -14,7 +14,13 @@ import androidx.activity.result.ActivityResultLauncher
+ import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.annotation.VisibleForTesting
+ import androidx.navigation.fragment.navArgs
++import androidx.lifecycle.lifecycleScope
+ import androidx.preference.Preference
++import androidx.preference.SwitchPreferenceCompat
++import com.google.android.material.dialog.MaterialAlertDialogBuilder
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
+ import androidx.preference.PreferenceCategory
+ import androidx.preference.PreferenceFragmentCompat
+ import mozilla.components.support.base.log.logger.Logger
+@@ -88,12 +94,68 @@ class DownloadsSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPadded
+         }
+ 
+         setUpDeleteBehaviorPreference()
++        installManagerSettings()
+ 
+         val fileStorageCategory =
+             findPreference<PreferenceCategory>(getString(R.string.pref_key_downloads_storage_category))
+         fileStorageCategory?.isVisible = FxNimbus.features.downloadsCustomLocation.value().enabled
+     }
+ 
++    private fun installManagerSettings() {
++        val ctx = requireContext()
++        val app = ctx.applicationContext
++        val screen = preferenceScreen
++        val category = PreferenceCategory(ctx).apply {
++            order = -10
++            setTitle(R.string.black_group_downloads)
++        }
++        screen.addPreference(category)
++        lifecycleScope.launch {
++            val prefs = withContext(Dispatchers.IO) {
++                app.getSharedPreferences("black_tools", 0).also { it.contains("parts") }
++            }
++            if (!isAdded || preferenceScreen !== screen) return@launch
++            fun number(key: String, title: Int, choices: List<Int>, default: Int) {
++                val row = Preference(ctx).apply {
++                    isIconSpaceReserved = false
++                    setTitle(title)
++                }
++                fun refresh() {
++                    val value = prefs.getInt(key, default).takeIf { it in choices } ?: default
++                    row.summary = if (key == "parts") "$value · ${getString(R.string.black_parts_note)}" else value.toString()
++                }
++                refresh()
++                row.setOnPreferenceClickListener {
++                    MaterialAlertDialogBuilder(ctx).setTitle(title)
++                        .setItems(choices.map { it.toString() }.toTypedArray()) { _, i ->
++                            prefs.edit().putInt(key, choices[i]).apply()
++                            refresh()
++                            if (key == "parallel") Toast.makeText(ctx, R.string.black_restart, Toast.LENGTH_LONG).show()
++                        }.show()
++                    true
++                }
++                category.addPreference(row)
++            }
++            fun toggle(key: String, title: Int, description: Int) {
++                category.addPreference(SwitchPreferenceCompat(ctx).apply {
++                    isPersistent = false
++                    isIconSpaceReserved = false
++                    setTitle(title)
++                    setSummary(description)
++                    isChecked = prefs.getBoolean(key, false)
++                    setOnPreferenceChangeListener { _, checked ->
++                        prefs.edit().putBoolean(key, checked as Boolean).apply()
++                        true
++                    }
++                })
++            }
++            toggle("detectMedia", R.string.black_media, R.string.black_media_note)
++            number("parallel", R.string.black_parallel, (1..4).toList(), 2)
++            number("parts", R.string.black_parts, listOf(1, 2, 4, 8), 8)
++            toggle("wifi", R.string.black_wifi, R.string.black_wifi_note)
++        }
++    }
++
+     private fun setUpDeleteBehaviorPreference() {
+         findPreference<DownloadDeleteBehaviorComposePreference>("pref_key_compose_delete_behavior")?.apply {
+             currentBehavior = requireComponents.settings.deleteDownloadBehavior
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
+index e167000..8e2a3ef 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
+@@ -366,7 +366,7 @@ class Settings(
+         )
+ 
+     val canShowCfr: Boolean
+-        get() = (currentTimeMillis() - lastCfrShownTimeInMillis) > THREE_DAYS_MS
++        get() = false
+ 
+     val cfrPopupsEnabled by
+         booleanPreference(
+@@ -2463,7 +2463,7 @@ class Settings(
+     var continuousOnboardingFeatureEnabled by
+         booleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_continuous_onboarding_enabled),
+-            default = { FxNimbus.features.continuousOnboarding.value().enabled },
++            default = { false },
+         )
+ 
+     /**
+@@ -2968,7 +2968,7 @@ class Settings(
+ 
+     /** Indicates if the IPProtection onboarding bottom sheet feature variable is enabled via Nimbus. */
+     val shouldShowIPProtectionOnboardingBottomSheet: Boolean
+-        get() = FxNimbus.features.ipProtection.value().showOnboardingBottomSheet
++        get() = false
+ 
+     /**
+      * Indicates if the IPProtection feature is available for the user.
+diff --git a/mobile/android/fenix/app/src/main/res/drawable/black_mark.xml b/mobile/android/fenix/app/src/main/res/drawable/black_mark.xml
+index 303aa59..711db1e 100644
+--- a/mobile/android/fenix/app/src/main/res/drawable/black_mark.xml
++++ b/mobile/android/fenix/app/src/main/res/drawable/black_mark.xml
+@@ -7,7 +7,7 @@
+     android:height="109dp"
+     android:viewportWidth="108"
+     android:viewportHeight="109">
+-  <group>
++  <group android:pivotX="54" android:pivotY="54.5" android:scaleX="0.9" android:scaleY="0.9">
+     <clip-path
+         android:pathData="M25.75,25.93h56.5v58.25h-56.5z"/>
+     <path
+diff --git a/mobile/android/fenix/app/src/main/res/values-fa/black.xml b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+index e44713d..c963e8c 100644
+--- a/mobile/android/fenix/app/src/main/res/values-fa/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values-fa/black.xml
+@@ -87,4 +87,12 @@
+     <string name="black_reset_order">ترتیب اولیه</string>
+     <string name="black_order_pick">میانبر را انتخاب کنید و سپس جای جدیدش را بزنید.</string>
+     <string name="black_order_drop">جای جدید را بزنید یا از پیکان‌ها استفاده کنید.</string>
++    <string name="black_vpn_wait">وضعیت دسترسی به VPN هنوز مشخص نیست. اتصال اینترنت را بررسی و دوباره امتحان کنید.</string>
++    <string name="black_vpn_region">سرویس VPN داخلی موزیلا در این منطقه در دسترس نیست.</string>
++    <string name="black_vpn_unavailable">VPN داخلی در پیکربندی فعلی در دسترس نیست.</string>
++    <string name="black_media">تشخیص رسانه در حال پخش</string>
++    <string name="black_media_note">برای فایل مستقیم صدا و ویدیو در تب عادی HTTPS گزینهٔ دانلود نشان می‌دهد. پس از فعال‌سازی، صفحات باز را دوباره بارگیری کنید. پخش محافظت‌شده و چندقطعه‌ای پشتیبانی نمی‌شود.</string>
++    <string name="black_media_video">ویدیو · %1$s</string>
++    <string name="black_media_audio">صدا · %1$s</string>
++    <string name="black_media_save">دانلود</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/values/black.xml b/mobile/android/fenix/app/src/main/res/values/black.xml
+index 03226f3..30383c1 100644
+--- a/mobile/android/fenix/app/src/main/res/values/black.xml
++++ b/mobile/android/fenix/app/src/main/res/values/black.xml
+@@ -87,4 +87,12 @@
+     <string name="black_reset_order">Reset order</string>
+     <string name="black_order_pick">Select a shortcut, then tap its new position.</string>
+     <string name="black_order_drop">Tap a destination or use the arrows.</string>
++    <string name="black_vpn_wait">Firefox is still checking VPN availability. Check your connection and try again.</string>
++    <string name="black_vpn_region">The built-in Mozilla VPN is unavailable in this region.</string>
++    <string name="black_vpn_unavailable">The built-in VPN is currently unavailable for this configuration.</string>
++    <string name="black_media">Detect playing media</string>
++    <string name="black_media_note">Offers a download for direct audio and video files on HTTPS pages in normal tabs. Reload open pages after enabling. Excludes protected and segmented streams.</string>
++    <string name="black_media_video">Video · %1$s</string>
++    <string name="black_media_audio">Audio · %1$s</string>
++    <string name="black_media_save">Download</string>
+ </resources>
+diff --git a/mobile/android/fenix/app/src/main/res/xml/preferences.xml b/mobile/android/fenix/app/src/main/res/xml/preferences.xml
+index 168bc5d..c203625 100644
+--- a/mobile/android/fenix/app/src/main/res/xml/preferences.xml
++++ b/mobile/android/fenix/app/src/main/res/xml/preferences.xml
+@@ -8,6 +8,7 @@
+ 
+     <androidx.preference.Preference
+         android:key="@string/pref_key_sign_in"
++        android:order="-120"
+         android:layout="@layout/sign_in_preference"
+         android:summary="@string/preferences_sign_in_description"
+         android:title="@string/preferences_sign_in"
+@@ -15,6 +16,7 @@
+ 
+     <androidx.preference.PreferenceCategory
+         android:key="@string/pref_key_account_category"
++        android:order="-110"
+         android:title="@string/preferences_category_account"
+         app:isPreferenceVisible="false"
+         android:layout="@layout/preference_category_no_icon_style">

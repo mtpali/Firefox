@@ -30,7 +30,7 @@ public class TestSettingsGroups {
         when(parent.getContext()).thenReturn(context);
         when(context.getString(anyInt())).thenReturn("Section");
         var loads = new ArrayList<Integer>();
-        var download = mock(Preference.class);
+        var profile = mock(Preference.class);
         var browser = mock(Preference.class);
         var headers = new ArrayList<Preference>();
         BlackGroups groups;
@@ -41,8 +41,8 @@ public class TestSettingsGroups {
             });
             headers.addAll(construction.constructed());
         }
-        if (headers.size() != 5 || !loads.isEmpty()) throw new AssertionError("Eager section loading");
-        verify(parent, times(5)).addPreference(any(Preference.class));
+        if (headers.size() != 4 || !loads.isEmpty()) throw new AssertionError("Eager section loading");
+        verify(parent, times(4)).addPreference(any(Preference.class));
         for (int i = 0; i < headers.size(); i++) {
             var order = ArgumentCaptor.forClass(Integer.class);
             var header = headers.get(i);
@@ -51,28 +51,28 @@ public class TestSettingsGroups {
             when(header.getOrder()).thenReturn(order.getValue());
         }
         var listeners = headers.stream().map(TestSettingsGroups::listener).toList();
+        listeners.get(0).onPreferenceClick(headers.get(0));
         listeners.get(1).onPreferenceClick(headers.get(1));
-        listeners.get(2).onPreferenceClick(headers.get(2));
-        // Download preferences finish warming up after the browser section opens.
-        groups.add(download, R.string.black_parts);
+        // Profile preferences finish warming up after the browser section opens.
+        groups.add(profile, R.string.black_profiles);
         groups.add(browser, R.string.black_agent);
-        verify(download).setVisible(false);
-        verify(download, never()).setVisible(true);
+        verify(profile).setVisible(false);
+        verify(profile, never()).setVisible(true);
         verify(browser).setVisible(true);
-        verify(download).setOrder(101);
-        verify(browser).setOrder(201);
-        listeners.get(1).onPreferenceClick(headers.get(1));
+        verify(profile).setOrder(1);
+        verify(browser).setOrder(101);
+        listeners.get(0).onPreferenceClick(headers.get(0));
         verify(browser).setVisible(false);
-        verify(download).setVisible(true);
-        listeners.get(1).onPreferenceClick(headers.get(1));
-        verify(download, times(2)).setVisible(false);
+        verify(profile).setVisible(true);
+        listeners.get(0).onPreferenceClick(headers.get(0));
+        verify(profile, times(2)).setVisible(false);
         for (int pass = 0; pass < 3; pass++) {
-            for (int index = 0; index < 5; index++) listeners.get(index).onPreferenceClick(headers.get(index));
+            for (int index = 0; index < 4; index++) listeners.get(index).onPreferenceClick(headers.get(index));
         }
-        if (!loads.equals(List.of(R.string.black_group_downloads, R.string.black_group_browser,
-                R.string.black_group_profiles, R.string.black_group_phone, R.string.black_group_backup))) {
+        if (!loads.equals(List.of(R.string.black_group_profiles, R.string.black_group_browser,
+                R.string.black_group_phone, R.string.black_group_backup))) {
             throw new AssertionError("Unexpected group requests " + loads);
         }
-        System.out.println("Five headers, lazy creation once per section, late completion and toggling OK");
+        System.out.println("Four headers, lazy creation once per section, late completion and toggling OK");
     }
 }
