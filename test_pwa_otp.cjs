@@ -20,6 +20,8 @@ async function main() {
       this.attributes = [];
       this.isConnected = true;
     }
+    removeEventListener() {}
+    addEventListener() {}
     getBoundingClientRect() { return {}; }
     append(child) { this.elements.push(child); child.form = this; }
   }
@@ -274,5 +276,117 @@ async function main() {
     actor.handleEvent({type:"focusout", composedTarget: el});
   }
   console.log("24 named-field and exclusion scenarios passed");
+  let casesRun = 0;
+  for (const display of ["standalone", "minimal-ui", "fullscreen", "browser"]) {
+    for (const scenario of ["used", "retry", "fake", "filled", "off", "blur", "hidden", "private",
+                            "frame", "role", "insecure", "detached", "readonly", "disabled",
+                            "cancel", "long", "second", "stale"]) {
+      mode = display;
+      document.body.replaceChildren();
+      document.location.protocol = "https:";
+      document.nodePrincipal.originAttributes.privateBrowsingId = 0;
+      window.top = window;
+      const actor = new Actor();
+      const form = document.createElement("form");
+      document.body.append(form);
+      form.autocomplete = "on";
+      const field = kind => {
+        const input = document.createElement("input");
+        input.type = "tel";
+        input.autocomplete = kind;
+        input.hasAttribute = key => key === "autocomplete";
+        input.getAttribute = key => key === "autocomplete" ? input.autocomplete : null;
+        input.checkVisibility = () => true;
+        input.setUserInput = v => { input.value = v; };
+        input.parentElement = form;
+        const hooks = new Map();
+        input.addEventListener = (name, f) => hooks.set(name, f);
+        input.removeEventListener = (name, f) => {
+          if (hooks.get(name) === f) hooks.delete(name);
+        };
+        input.fire = (type, timeStamp=5000) => hooks.get(type)?.({
+          isTrusted:scenario !== "fake", button:0, target:input, timeStamp, type
+        });
+        form.append(input);
+        return input;
+      };
+      const phone = field("tel"), otp = field("one-time-code");
+      const queries = [], taps = [];
+      actor.sendQuery = (name, {node}) => new Promise(resolve => {
+        queries.push({fields:node.children.slice(), resolve});
+      });
+      actor.sendAsyncMessage = (name, {node} = {}) => {
+        if (name === "Focus" && node?.requestAppCode) taps.push(node.uuid);
+      };
+      phone.focus();
+      actor.addElement(formLike(form, form.elements));
+      if (scenario === "used") {
+        queries[0].resolve({[queries[0].fields[0].uuid]: "synthetic-phone"});
+        await Promise.resolve();
+        assert.equal(phone.value, "synthetic-phone");
+      }
+      otp.focus();
+      actor.handleEvent({type:"focusin", composedTarget:otp});
+      await Promise.resolve();
+      const app = display !== "browser";
+      if (scenario === "used" && app) {
+        assert.equal(queries.length, 2, "one-shot response must be rearmed for PWA code");
+        assert.equal(queries[1].fields[1].uuid,queries[0].fields[1].uuid);
+        queries[1].resolve({[queries[1].fields[1].uuid]: "012345"});
+        await Promise.resolve();
+        assert.equal(otp.value, "012345");
+        assert.equal(phone.value, "synthetic-phone");
+      } else {
+        assert.equal(queries.length, 1);
+      }
+      if (scenario === "stale" && app) {
+        actor.addElement(formLike(form,form.elements));
+        queries[0].resolve({[queries[0].fields[1].uuid]:"obsolete"});
+        await Promise.resolve();
+        assert.equal(otp.value,"");
+        queries[1].resolve({[queries[1].fields[1].uuid]:"fresh"});
+        await Promise.resolve();
+        assert.equal(otp.value,"fresh");
+      }
+      // A click without its matching press is not a second tap.
+      otp.fire("click");
+      assert.deepEqual(taps, []);
+      otp.fire("pointerdown");
+      if (scenario === "filled") otp.value = "1";
+      if (scenario === "off") form.autocomplete = "off";
+      if (scenario === "hidden") otp.checkVisibility = () => false;
+      if (scenario === "private") document.nodePrincipal.originAttributes.privateBrowsingId = 1;
+      if (scenario === "frame") window.top = {};
+      if (scenario === "role") otp.autocomplete = "tel";
+      if (scenario === "insecure") document.location.protocol = "http:";
+      if (scenario === "detached") otp.remove();
+      if (scenario === "readonly") otp.readOnly = true;
+      if (scenario === "disabled") otp.disabled = true;
+      if (scenario === "cancel") otp.fire("pointercancel");
+      if (scenario === "blur") {
+        otp.blur();
+        actor.handleEvent({type:"focusout", composedTarget:otp});
+      }
+      otp.fire("click",scenario === "long" ? 6000 : 5050);
+      if (["retry","second"].includes(scenario) && app) {
+        assert.deepEqual(taps, [queries[0].fields[1].uuid]);
+        otp.fire("pointerdown",5100);
+        otp.fire("click",5150);
+        assert.equal(taps.length,1);
+        if (scenario === "second") {
+          otp.fire("pointerdown",7500);
+          otp.fire("click",7600);
+          assert.equal(taps.length,2);
+        }
+        queries[0].resolve({[queries[0].fields[1].uuid]: "001230"});
+        await Promise.resolve();
+        assert.equal(otp.value,"001230");
+        assert.equal(phone.value,"");
+      } else assert.deepEqual(taps,[],scenario);
+      actor.handleEvent({type:"focusout", composedTarget:otp});
+      casesRun++;
+    }
+  }
+  console.log(casesRun, "second-step and trusted tap cases passed");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,0 +1,389 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index 71b938e..7ba3c1b 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -53,8 +53,8 @@ android {
+         applicationId "com.firefoxblack.browser.stable"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+-        versionCode 15
+-        versionName "162.0.1-black.15"
++        versionCode 16
++        versionName "162.0.1-black.16"
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         testInstrumentationRunnerArguments clearPackageData: 'true'
+diff --git a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/Autofill.java b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/Autofill.java
+index bd40acf..ccb9085 100644
+--- a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/Autofill.java
++++ b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/Autofill.java
+@@ -286,7 +286,15 @@ public class Autofill {
+         final NodeData data = dataFor(root);
+         Objects.requireNonNull(data);
+         final EventCallback callback = data.callback;
+-        callback.sendSuccess(valueBundles.get(root));
++        if (callback != null) {
++          // A Gecko query accepts one response. A web app may reuse the same
++          // form after the first step, with a new callback and the same IDs.
++          if (mGeckoSession.getSettings().getDisplayMode()
++              != GeckoSessionSettings.DISPLAY_MODE_BROWSER) {
++            data.callback = null;
++          }
++          callback.sendSuccess(valueBundles.get(root));
++        }
+       }
+     }
+
+@@ -1247,6 +1255,10 @@ public class Autofill {
+         @NonNull final NodeData data) {}
+   }
+
++  /* package */ interface AppCodeDelegate {
++    void requestAppCode(GeckoSession session, Node node, NodeData data);
++  }
++
+   /* package */ static final class Support implements BundleEventListener {
+     private static final String LOGTAG = "AutofillSupport";
+
+@@ -1498,7 +1510,12 @@ public class Autofill {
+       }
+
+       if (Objects.equals(uuid, prevUuid)) {
+-        // Nothing changed, nothing to do.
++        // A trusted second tap may target the already focused virtual child.
++        if (focused != null && message != null && message.getBoolean("requestAppCode", false)
++            && focused.isOneTimeCode() && mDelegate instanceof AppCodeDelegate) {
++          ((AppCodeDelegate) mDelegate)
++              .requestAppCode(mGeckoSession, focused, session.dataFor(focused));
++        }
+         return;
+       }
+
+diff --git a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoView.java b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoView.java
+index 8fb7f2f..f928280 100644
+--- a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoView.java
++++ b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoView.java
+@@ -1053,6 +1053,15 @@ public class GeckoView extends FrameLayout implements GeckoDisplay.NewSurfacePro
+
+     // Let's store the session here in case we need to autofill it later
+     mAutofillSession = new WeakReference<>(autofillSession);
++    final Autofill.Node focused = autofillSession.getFocused();
++    if (isAppCode(mSession, focused) && isSingleAppCode(focused)) {
++      // Preserve the Android host ID. A single verification step is a
++      // virtual child, not a replacement for the host view.
++      structure.setWebDomain(focused.getDomain());
++      final int index = structure.addChildCount(1);
++      autofillSession.fillViewStructure(focused, this, structure.newChild(index), flags);
++      return;
++    }
+     autofillSession.fillViewStructure(this, structure, flags);
+   }
+
+@@ -1149,6 +1158,20 @@ public class GeckoView extends FrameLayout implements GeckoDisplay.NewSurfacePro
+         && session.getSettings().getDisplayMode() != GeckoSessionSettings.DISPLAY_MODE_BROWSER;
+   }
+
++  private boolean isSingleAppCode(final Autofill.Node node) {
++    final Autofill.Node root = node.getRoot();
++    if (root == null || "1".equals(node.getAttribute("maxlength"))
++        || node.getAttribute("hidden") != null) {
++      return false;
++    }
++    for (final Autofill.Node other : root.getChildren()) {
++      if (other != node && other.isOneTimeCode()) {
++        return false;
++      }
++    }
++    return true;
++  }
++
+   private boolean appWindowReady() {
+     return isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE
+         && hasWindowFocus() && isFocused();
+@@ -1173,7 +1196,33 @@ public class GeckoView extends FrameLayout implements GeckoDisplay.NewSurfacePro
+     }
+   }
+
+-  private class AndroidAutofillDelegate implements Autofill.Delegate {
++  private class AndroidAutofillDelegate implements Autofill.Delegate, Autofill.AppCodeDelegate {
++    private String mAppBeforeCode;
++
++    @Override
++    public void requestAppCode(
++        final GeckoSession session, final Autofill.Node node, final Autofill.NodeData data) {
++      if (session != mSession || !mAutofillEnabled || session.getAutofillDelegate() != this
++          || !appWindowReady() || !isAppCode(session, node)
++          || session.getAutofillSession().getFocused() != node
++          || node.getAttribute("hidden") != null || data.getId() != mEnteredAppCodeId) {
++        return;
++      }
++      final Rect bounds = displayRectForId(session, node);
++      if (bounds.isEmpty()) {
++        return;
++      }
++      ensureAutofillManager();
++      if (mAutofillManager == null) {
++        return;
++      }
++      try {
++        mAutofillManager.requestAutofill(GeckoView.this, data.getId(), bounds);
++      } catch (final SecurityException e) {
++        Log.w(LOGTAG, "Autofill request denied");
++      }
++    }
++
+     AutofillManager mAutofillManager;
+     boolean mDisabled = false;
+
+@@ -1278,8 +1327,23 @@ public class GeckoView extends FrameLayout implements GeckoDisplay.NewSurfacePro
+         return;
+       }
+       try {
++        // A provider can still be showing the previous phone form.
++        final String document = session.getAutofillSession().getId();
++        final boolean refresh = appCode && document != null
++            && document.equals(mAppBeforeCode) && isSingleAppCode(focused);
++        mAppBeforeCode = null;
++        if (refresh) {
++          mAutofillManager.cancel();
++        }
+         mAutofillManager.notifyViewEntered(
+             GeckoView.this, data.getId(), displayRectForId(session, focused));
++        if (!appCode && !focused.isOneTimeCode()
++            && focused.getHint() != Autofill.Hint.PASSWORD
++            && focused.getDomain().startsWith("https://")
++            && !session.getSettings().getUsePrivateMode()
++            && session.getSettings().getDisplayMode() != GeckoSessionSettings.DISPLAY_MODE_BROWSER) {
++          mAppBeforeCode = document;
++        }
+         mEnteredAppCodeId = appCode ? data.getId() : -1;
+       } catch (final SecurityException e) {
+         Log.e(LOGTAG, "Failed to call AutofillManager.notifyViewEntered: ", e);
+@@ -1312,6 +1376,7 @@ public class GeckoView extends FrameLayout implements GeckoDisplay.NewSurfacePro
+     @Override
+     public void onSessionCancel(final @NonNull GeckoSession session) {
+       mEnteredAppCodeId = -1;
++      mAppBeforeCode = null;
+       ensureAutofillManager();
+       if (mAutofillManager == null) {
+         return;
+@@ -1329,6 +1394,7 @@ public class GeckoView extends FrameLayout implements GeckoDisplay.NewSurfacePro
+         final @NonNull GeckoSession session,
+         final @NonNull Autofill.Node node,
+         final @NonNull Autofill.NodeData data) {
++      mAppBeforeCode = null;
+       ensureAutofillManager();
+       if (mAutofillManager == null) {
+         return;
+@@ -1343,6 +1409,7 @@ public class GeckoView extends FrameLayout implements GeckoDisplay.NewSurfacePro
+     @Override
+     public void onSessionStart(final @NonNull GeckoSession session) {
+       mEnteredAppCodeId = -1;
++      mAppBeforeCode = null;
+       ensureAutofillManager();
+       if (mAutofillManager == null) {
+         return;
+diff --git a/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs b/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs
+index 4a2d17d..97e6e00 100644
+--- a/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs
++++ b/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs
+@@ -89,7 +89,12 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+     }
+   }
+
++  // The token tracks one query per form. No answer values are cached here.
++  _appReplies = new WeakMap();
++
+   _stopWatchingField() {
++    this._removeAppTap?.();
++    this._removeAppTap = null;
+     this._fieldObserver?.disconnect();
+     this._fieldObserver = null;
+   }
+@@ -103,12 +108,75 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+     );
+   }
+
++  _secureAppDocument() {
++    return (
++      this._inWebApp() &&
++      this.contentWindow.top === this.contentWindow &&
++      this.document.location.protocol === "https:" &&
++      this.document.nodePrincipal?.originAttributes?.privateBrowsingId === 0
++    );
++  }
++
++  _emptyAppCode(element) {
++    return (
++      this._secureAppDocument() &&
++      element.ownerDocument === this.document &&
++      element === this.document.activeElement &&
++      element.isConnected && !element.disabled && !element.readOnly &&
++      element.form?.autocomplete !== "off" &&
++      element.value === "" &&
++      (element.getAutocompleteInfo()?.fieldName === "one-time-code" ||
++        this._namedAppCode(element)) &&
++      element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
++    );
++  }
++
++  _watchAppTap(element) {
++    // Listen after focus. A click alone, including the first click that
++    // focused the field, is never interpreted as an explicit retry.
++    let down = null;
++    const listen = event => {
++      if (!event.isTrusted || event.target !== element) {
++        return;
++      }
++      if (event.type === "pointerdown") {
++        down = event.button === 0 && this._emptyAppCode(element) ? event.timeStamp : null;
++        return;
++      }
++      const start = down;
++      down = null;
++      if (event.type !== "click" || start === null || event.button !== 0 ||
++          event.timeStamp < start || event.timeStamp - start > 650 ||
++          event.timeStamp - (this._lastAppTap ?? -Infinity) < 1000 ||
++          !this._emptyAppCode(element)) {
++        return;
++      }
++      this._lastAppTap = event.timeStamp;
++      if (!this._registerCodeField(element, true)) {
++        this.onFocus(element, true);
++      }
++    };
++    const types = ["pointerdown", "pointercancel", "click"];
++    const opts = { mozSystemGroup: true, passive: true };
++    for (const type of types) {
++      element.addEventListener(type, listen, opts);
++    }
++    this._removeAppTap = () => {
++      for (const type of types) {
++        element.removeEventListener(type, listen, opts);
++      }
++    };
++  }
++
+   _watchAppField(element) {
+     this._stopWatchingField();
+     const win = this.contentWindow;
+     if (!this._inWebApp()) {
+       return;
+     }
++    if (this._secureAppDocument()) {
++      this._watchAppTap(element);
++    }
+     // A PWA may reuse its focused phone input for the verification step.
+     this._fieldObserver = new win.MutationObserver(() => {
+       if (this.document.activeElement === element) {
+@@ -154,7 +222,7 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+     );
+   }
+
+-  _registerCodeField(element) {
++  _registerCodeField(element, requestAppCode = false) {
+     if (
+       !(
+         element.ownerDocument === this.document &&
+@@ -184,16 +252,21 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+         !("readonly" in previous.attributes) &&
+         previous.type === element.type
+       ) {
+-        return false;
++        // The first step may have used the form's one response. Re-arm it
++        // without invalidating the IDs of unchanged virtual fields.
++        if (!this._appReplies.get(previous)?.used || !this._emptyAppCode(element)) {
++          return false;
++        }
++      } else {
++        this._autofillElements.delete(previous.uuid);
++        this._autofillInfos.delete(element);
+       }
+-      this._autofillElements.delete(previous.uuid);
+-      this._autofillInfos.delete(element);
+     }
+     const formLike = element.form
+       ? lazy.FormLikeFactory.createFromForm(element.form)
+       : lazy.FormLikeFactory.createFromField(element);
+     // addElement reports focus for the active field.
+-    this.addElement(formLike);
++    this.addElement(formLike, requestAppCode);
+     return true;
+   }
+
+@@ -207,7 +280,7 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+    *
+    * @param aFormLike A FormLike object produced by FormLikeFactory.
+    */
+-  async addElement(aFormLike) {
++  async addElement(aFormLike, requestAppCode = false) {
+     debug`Adding auto-fill ${aFormLike.rootElement.tagName}`;
+
+     const window = aFormLike.rootElement.documentGlobal;
+@@ -267,16 +340,28 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+     try {
+       // We don't await here so that we can send a focus event immediately
+       // after this as the app might not know which element is focused.
++      const reply = this._secureAppDocument() ? { used: false } : null;
++      if (reply) {
++        for (const field of rootInfo.children) {
++          this._appReplies.set(field, reply);
++        }
++      }
+       const responsePromise = this.sendQuery("Add", {
+         node: rootInfo,
+       });
+
+       if (sendFocusEvent) {
+         // We might have missed sending a focus event for the active element.
+-        this.onFocus(aFormLike.ownerDocument.activeElement);
++        this.onFocus(aFormLike.ownerDocument.activeElement, requestAppCode);
+       }
+
+       const responses = await responsePromise;
++      if (reply) {
++        reply.used = true;
++      }
++      if (!responses) {
++        return;
++      }
+       // `responses` is an object with global IDs as keys.
+       debug`Performing auto-fill ${Object.keys(responses)}`;
+
+@@ -294,6 +379,10 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+           element.parentElement
+         ) {
+           const info = this._autofillInfos?.get(element);
++          if (reply && (!info || this._appReplies.get(info) !== reply ||
++              !this._secureAppDocument())) {
++            continue;
++          }
+           if (info?.namedAppCode && !this._namedAppCode(element)) {
+             continue;
+           }
+@@ -442,7 +531,7 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+    *
+    * @param aTarget Focused element, or null if an element has lost focus.
+    */
+-  onFocus(aTarget) {
++  onFocus(aTarget, requestAppCode = false) {
+     debug`Auto-fill focus on ${aTarget && aTarget.tagName}`;
+
+     const info = (() => {
+@@ -485,7 +574,7 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+
+     if (!aTarget || info) {
+       this.sendAsyncMessage("Focus", {
+-        node: info,
++        node: info && requestAppCode ? { ...info, requestAppCode: true } : info,
+       });
+     }
+   }
+@@ -522,5 +611,7 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+    * Clear all tracked auto-fill forms and notify Java.
+    */
+   clearElements(browsingContext) {
++    this._appReplies = new WeakMap();
++    this._lastAppTap = undefined;
+     this._autofillInfos = undefined;
+     this._autofillElements = undefined;
