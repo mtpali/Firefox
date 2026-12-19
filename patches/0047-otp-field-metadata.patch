@@ -1,0 +1,329 @@
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index 4b0d5fe..71b938e 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -53,8 +53,8 @@ android {
+         applicationId "com.firefoxblack.browser.stable"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+-        versionCode 14
+-        versionName "162.0.1-black.14"
++        versionCode 15
++        versionName "162.0.1-black.15"
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         testInstrumentationRunnerArguments clearPackageData: 'true'
+diff --git a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/Autofill.java b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/Autofill.java
+index 0f7f719..bd40acf 100644
+--- a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/Autofill.java
++++ b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/Autofill.java
+@@ -265,7 +265,7 @@ public class Autofill {
+         final CharSequence value = values.valueAt(i);
+
+         if (DEBUG) {
+-          Log.d(LOGTAG, "Process autofill for id=" + id + ", value=" + value);
++          Log.d(LOGTAG, "Process autofill for id=" + id);
+         }
+
+         if (node == getRoot()) {
+@@ -548,7 +548,7 @@ public class Autofill {
+         return;
+       }
+       if (node.isOneTimeCode()) {
+-        structure.setAutofillHints(new String[] {"smsOTPCode"});
++        node.describeCode(structure);
+         return;
+       }
+       // LastPass will fill password to the field where setAutofillHints
+@@ -636,6 +636,9 @@ public class Autofill {
+     private final @NonNull Map<String, String> mAttributes;
+     private final boolean mEnabled;
+     private final boolean mFocusable;
++    static final String CODE_HINT = "SMS verification code";
++    private final boolean mNamedAppCode;
++    private int mCodePosition;
+     private final @AutofillHint int mHint;
+     private final @AutofillInputType int mInputType;
+     private final @NonNull String mTag;
+@@ -751,9 +754,87 @@ public class Autofill {
+     boolean isOneTimeCode() {
+       final String autocomplete = getAttribute("autocomplete");
+       return "input".equals(getTag())
+-          && autocomplete != null
+-          && java.util.Arrays.asList(autocomplete.toLowerCase(Locale.ROOT).split("\\s+"))
+-              .contains("one-time-code");
++          && ((mNamedAppCode && autocomplete == null)
++              || (autocomplete != null
++                  && java.util.Arrays.asList(autocomplete.toLowerCase(Locale.ROOT).split("\\s+"))
++                      .contains("one-time-code")));
++    }
++
++    private int codeLength() {
++      final String length = getAttribute("maxlength");
++      if (length == null || length.length() > 2) {
++        return -1;
++      }
++      try {
++        return Integer.parseInt(length);
++      } catch (final NumberFormatException ignored) {
++        return -1;
++      }
++    }
++
++    private static void assignCodePositions(final Collection<Node> fields) {
++      // Only a single unambiguous run of explicitly marked one-character
++      // inputs gets Android's 1-based SMS hints. Never tag nearby controls.
++      int count = 0;
++      String section = null;
++      boolean ended = false;
++      for (final Node field : fields) {
++        if (!field.isOneTimeCode()) {
++          ended |= count > 0;
++          continue;
++        }
++        final String autocomplete = field.getAttribute("autocomplete");
++        if (ended
++            || field.codeLength() != 1
++            || !field.getEnabled()
++            || field.getAttribute("readonly") != null
++            || field.getAttribute("hidden") != null
++            || autocomplete == null
++            || (section != null && !section.equalsIgnoreCase(autocomplete))
++            || count == 8) {
++          return;
++        }
++        section = autocomplete;
++        count++;
++      }
++      if (count > 1) {
++        int position = 0;
++        for (final Node field : fields) {
++          if (field.isOneTimeCode()) {
++            field.mCodePosition = ++position;
++          }
++        }
++      }
++    }
++
++    private void describeCode(final ViewStructure structure) {
++      if (!getEnabled() || getAttribute("readonly") != null || getAttribute("hidden") != null) {
++        return;
++      }
++      if (mCodePosition > 0) {
++        structure.setAutofillHints(new String[] {"smsOTPCode" + mCodePosition});
++      } else {
++        structure.setAutofillHints(new String[] {"smsOTPCode"});
++      }
++      final String mode = getAttribute("inputmode");
++      final String pattern = getAttribute("pattern");
++      final boolean numeric =
++          "numeric".equalsIgnoreCase(mode)
++              || "tel".equalsIgnoreCase(mode)
++              || getInputType() == InputType.NUMBER
++              || getInputType() == InputType.PHONE
++              || "[0-9]*".equals(pattern)
++              || "\\d*".equals(pattern);
++      structure.setInputType(
++          numeric
++              ? android.text.InputType.TYPE_CLASS_NUMBER
++              : android.text.InputType.TYPE_CLASS_TEXT);
++      structure.setDataIsSensitive(true);
++      structure.setHint(CODE_HINT);
++      final int length = codeLength();
++      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && length > 0 && length <= 32) {
++        structure.setMaxTextLength(length);
++      }
+     }
+
+     /**
+@@ -853,6 +934,7 @@ public class Autofill {
+       mAttributes = new ArrayMap<>();
+       mEnabled = false;
+       mFocusable = false;
++      mNamedAppCode = false;
+       mHint = Hint.NONE;
+       mInputType = InputType.NONE;
+       mTag = "";
+@@ -965,7 +1047,8 @@ public class Autofill {
+       mRoot = root != null ? root : this;
+
+       final GeckoBundle[] children = bundle.getBundleArray("children");
+-      final Map<String, Node> childrenMap = new HashMap<>(children != null ? children.length : 0);
++      final Map<String, Node> childrenMap =
++          new java.util.LinkedHashMap<>(children != null ? children.length : 0);
+
+       if (children != null) {
+         for (final GeckoBundle childBundle : children) {
+@@ -975,6 +1058,7 @@ public class Autofill {
+       }
+
+       mChildren = childrenMap;
++      assignCodePositions(mChildren.values());
+
+       mTag = bundle.getString("tag", "").toLowerCase(Locale.ROOT);
+
+@@ -991,6 +1075,7 @@ public class Autofill {
+           enabledFromBundle(
+               mTag, bundle.getBoolean("editable", false), bundle.getBoolean("disabled", false));
+       mFocusable = mEnabled;
++      mNamedAppCode = bundle.getBoolean("namedAppCode", false);
+
+       final String type = bundle.getString("type", "text").toLowerCase(Locale.ROOT);
+       final String hint = bundle.getString("autofillhint", "").toLowerCase(Locale.ROOT);
+diff --git a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoView.java b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoView.java
+index e418fe4..8fb7f2f 100644
+--- a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoView.java
++++ b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoView.java
+@@ -913,7 +913,15 @@ public class GeckoView extends FrameLayout implements GeckoDisplay.NewSurfacePro
+     if (mSession == null) {
+       return null;
+     }
+-    return mSession.getTextInput().onCreateInputConnection(outAttrs);
++    final InputConnection connection = mSession.getTextInput().onCreateInputConnection(outAttrs);
++    if (connection != null
++        && mAutofillEnabled
++        && android.text.TextUtils.isEmpty(outAttrs.hintText)
++        && mSession != null
++        && isAppCode(mSession, mSession.getAutofillSession().getFocused())) {
++      outAttrs.hintText = Autofill.Node.CODE_HINT;
++    }
++    return connection;
+   }
+
+   @Override
+diff --git a/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs b/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs
+index 514782c..4a2d17d 100644
+--- a/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs
++++ b/mobile/shared/actors/GeckoViewAutoFillChild.sys.mjs
+@@ -94,15 +94,19 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+     this._fieldObserver = null;
+   }
+
++  _inWebApp() {
++    return (
++      this.contentWindow.isSecureContext &&
++      this.contentWindow.matchMedia?.(
++        "(display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui)"
++      ).matches
++    );
++  }
++
+   _watchAppField(element) {
+     this._stopWatchingField();
+     const win = this.contentWindow;
+-    if (
+-      !win.isSecureContext ||
+-      !win.matchMedia?.(
+-        "(display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui)"
+-      ).matches
+-    ) {
++    if (!this._inWebApp()) {
+       return;
+     }
+     // A PWA may reuse its focused phone input for the verification step.
+@@ -112,10 +116,44 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+       }
+     });
+     this._fieldObserver.observe(element, {
+-      attributeFilter: ["autocomplete", "readonly", "disabled", "type"],
++      attributeFilter: [
++        "autocomplete", "readonly", "disabled", "type", "inputmode",
++        "maxlength", "id", "name", "pattern",
++      ],
+     });
+   }
+
++  _namedAppCode(element) {
++    // Limit the fallback to a visible, focused, specifically named numeric
++    // field. Never infer a code from a phone, PIN or arbitrary number alone.
++    if (
++      !element ||
++      this.document.activeElement !== element ||
++      !this.contentWindow.HTMLInputElement.isInstance(element) ||
++      element.ownerDocument !== this.document ||
++      !element.isConnected ||
++      element.disabled ||
++      element.readOnly ||
++      !this._inWebApp() ||
++      this.contentWindow.top !== this.contentWindow ||
++      this.document.location.protocol !== "https:" ||
++      this.document.nodePrincipal?.originAttributes?.privateBrowsingId !== 0 ||
++      element.hasAttribute("autocomplete") ||
++      element.form?.autocomplete === "off" ||
++      !["text", "tel", "number"].includes(element.type) ||
++      (element.inputMode !== "numeric" && element.type === "text") ||
++      (element.maxLength !== -1 &&
++        (element.maxLength < 4 || element.maxLength > 8))
++    ) {
++      return false;
++    }
++    const label = /^(?:otp|otp[-_]?code|sms[-_]?(?:otp|code|verification[-_]?code))$/i;
++    return (
++      (label.test(element.name) || label.test(element.id)) &&
++      element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
++    );
++  }
++
+   _registerCodeField(element) {
+     if (
+       !(
+@@ -124,7 +162,8 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+         !element.disabled &&
+         !element.readOnly &&
+         this.contentWindow.isSecureContext &&
+-        element.getAutocompleteInfo()?.fieldName === "one-time-code"
++        (element.getAutocompleteInfo()?.fieldName === "one-time-code" ||
++          this._namedAppCode(element))
+       )
+     ) {
+       return false;
+@@ -134,7 +173,13 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+     if (previous) {
+       if (
+         previous.attributes.autocomplete ===
+-          (element.getAttribute?.("autocomplete") ?? element.autocomplete) &&
++          (element.getAttribute
++            ? element.getAttribute("autocomplete") ?? undefined
++            : element.autocomplete) &&
++        previous.namedAppCode === this._namedAppCode(element) &&
++        ["inputmode", "maxlength", "pattern", "id", "name"].every(
++          key => previous.attributes[key] === (element.getAttribute?.(key) ?? undefined)
++        ) &&
+         !previous.disabled &&
+         !("readonly" in previous.attributes) &&
+         previous.type === element.type
+@@ -204,6 +249,7 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+           (!usernameField ||
+             element.type != "text" ||
+             element == usernameField ||
++            this._namedAppCode(element) ||
+             element.getAutocompleteInfo()?.fieldName == "one-time-code" ||
+             element.getAutocompleteInfo()?.fieldName == "email" ||
+             element.list?.options?.length)
+@@ -248,6 +294,9 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+           element.parentElement
+         ) {
+           const info = this._autofillInfos?.get(element);
++          if (info?.namedAppCode && !this._namedAppCode(element)) {
++            continue;
++          }
+           if (
+             info?.attributes.autocomplete
+               ?.toLowerCase()
+@@ -341,6 +390,7 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+       datalist: [],
+     };
+
++    info.namedAppCode = isInputElement && this._namedAppCode(aElement);
+     if (aElement === aUsernameField) {
+       info.autofillhint = "username"; // AUTOFILL.HINT.USERNAME
+     } else if (isInputElement) {
+@@ -378,7 +428,7 @@ export class GeckoViewAutoFillChild extends GeckoViewActorChild {
+       if (!info?.isInputElement || info.value === element.value) {
+         continue;
+       }
+-      debug`Updating value ${info.value} to ${element.value}`;
++      debug`Updating autofill field`;
+
+       info.value = element.value;
+       this._autofillInfos.set(element, info);

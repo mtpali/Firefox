@@ -81,7 +81,7 @@ class Context {
 class Autofill {
   static class Node {
     String hint="section-user ONE-TIME-CODE", origin="https://example.invalid", tag="input";
-    boolean enabled=true, readonly=false;
+    boolean enabled=true, readonly=false, mNamedAppCode=false;
     String getAttribute(String k){return k.equals("autocomplete")?hint:readonly?"":null;}
     String getTag(){return tag;}
     String getDomain(){return origin;}

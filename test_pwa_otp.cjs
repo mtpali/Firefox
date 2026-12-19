@@ -216,5 +216,63 @@ async function main() {
     }
   }
   console.log("24 PWA cases passed across standalone, minimal-ui and fullscreen");
+  document.location.protocol = "https:";
+  document.nodePrincipal = {originAttributes: {privateBrowsingId: 0}};
+  window.top = window;
+  mode = "standalone";
+  const cases = [
+    ["name", true], ["id", true], ["sms", true], ["inputMode", true], ["noLimit", true],
+    ["phone", false], ["pin", false], ["genericCode", false], ["hidden", false],
+    ["private", false], ["frame", false], ["off", false], ["formOff", false],
+    ["insecure", false], ["password", false], ["long", false], ["readonly", false],
+    ["short", false], ["nonNumeric", false], ["disabled", false], ["ordinaryTab", false],
+    ["roleChange", true], ["focusChange", true], ["visibleChange", true],
+  ];
+  for (const [scenario, eligible] of cases) {
+    document.body.replaceChildren();
+    calls.length = 0;
+    mode = scenario === "ordinaryTab" ? "browser" : "standalone";
+    document.nodePrincipal.originAttributes.privateBrowsingId = scenario === "private" ? 1 : 0;
+    document.location.protocol = scenario === "insecure" ? "http:" : "https:";
+    window.top = scenario === "frame" ? {} : window;
+    const actor = new Actor();
+    const el = document.createElement("input");
+    const attrs = new Map();
+    if (scenario === "off") attrs.set("autocomplete", "off");
+    el.hasAttribute = key => attrs.has(key);
+    el.getAttribute = key => attrs.get(key) ?? null;
+    el.getAutocompleteInfo = () => ({fieldName: el.getAttribute("autocomplete") ?? ""});
+    el.attributes = [...attrs].map(([localName,value]) => ({localName, value}));
+    el.name = ({id:"", phone:"phone", pin:"pin", genericCode:"code", sms:"sms_code"})[scenario] ?? "otp";
+    el.id = scenario === "id" ? "smsVerificationCode" : "";
+    el.type = scenario === "password" ? "password" : ["inputMode","nonNumeric"].includes(scenario) ? "text" : "tel";
+    el.inputMode = scenario === "inputMode" ? "numeric" : "";
+    el.maxLength = ({noLimit:-1, long:10, short:3})[scenario] ?? 6;
+    el.readOnly = scenario === "readonly";
+    el.disabled = scenario === "disabled";
+    el.checkVisibility = () => scenario !== "hidden";
+    el.parentElement = document.body;
+    el.setUserInput = value => { el.value = value; };
+    el.addEventListener = () => {};
+    const form = document.createElement("form");
+    form.autocomplete = scenario === "formOff" ? "off" : "on";
+    form.append(el);
+    el.focus();
+    actor.handleEvent({type:"focusin", composedTarget: el});
+    await Promise.resolve();
+    assert.deepEqual(calls, eligible ? ["Add","Focus"] : [], scenario);
+    if (eligible) {
+      assert.equal(registered.namedAppCode, true);
+      assert.equal(registered.attributes.autocomplete, undefined);
+      if (scenario === "roleChange") el.name = "phone";
+      if (scenario === "focusChange") el.blur();
+      if (scenario === "visibleChange") el.checkVisibility = () => false;
+      respond("synthetic");
+      await Promise.resolve();
+      assert.equal(el.value, scenario.endsWith("Change") ? "" : "synthetic", scenario);
+    }
+    actor.handleEvent({type:"focusout", composedTarget: el});
+  }
+  console.log("24 named-field and exclusion scenarios passed");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
