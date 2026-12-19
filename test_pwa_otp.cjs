@@ -52,9 +52,25 @@ async function main() {
     replaceChildren() { fields.length = 0; activeElement = null; },
     append(child) { child.form = null; },
   });
-  const window = { isSecureContext: true, HTMLInputElement };
+  let watcher;
+  class Observer {
+    constructor(callback) { this.callback = callback; }
+    observe(field, options) {
+      this.field = field;
+      this.options = options;
+      watcher = this;
+    }
+    disconnect() { watcher = null; }
+  }
+  let mode = "browser";
+  const window = {
+    isSecureContext: true, HTMLInputElement, MutationObserver: Observer,
+    matchMedia: query => ({ matches: query.includes("(display-mode: " + mode + ")") }),
+  };
   let sequence = 0;
   const calls = [];
+  let respond;
+  let registered;
   class GeckoViewActorChild {
     static initLogging() { return { debug() {}, warn() {} }; }
     document = document;
@@ -62,6 +78,12 @@ async function main() {
     sendAsyncMessage(name) { calls.push(name); }
     sendQuery(name, { node }) {
       calls.push(name);
+      if (mode !== "browser") {
+        registered = node.children[0];
+        return new Promise(resolve => {
+          respond = value => resolve({[node.children[0].uuid]: value});
+        });
+      }
       if (node.children.length !== 1 ||
           node.children[0].attributes.autocomplete !== "one-time-code") {
         throw Error("Unexpected element in registration");
@@ -138,6 +160,61 @@ async function main() {
   for (const name of ["regular", "off", "readOnly", "removed", "blurred", "insecure"]) {
     assert.deepEqual(result[name], [], name);
   }
+  assert.equal(watcher, undefined);
   console.log("10 actor tests passed. Android Autofill suggestions require device testing.");
+  for (const display of ["standalone", "minimal-ui", "fullscreen"]) {
+    mode = display;
+    for (const scenario of ["reuse", "late", "readonly", "disabled", "detach", "change-role", "move", "blur"]) {
+      document.body.replaceChildren();
+      calls.length = 0;
+      const actor = new Actor();
+      actor.browsingContext = {};
+      actor.browsingContext.top = actor.browsingContext;
+      const el = document.createElement("input");
+      el.type = "tel";
+      el.autocomplete = "tel";
+      el.parentElement = document.body;
+      el.setUserInput = value => { el.value = value; };
+      el.addEventListener = () => {};
+      document.body.append(el);
+      if (scenario === "reuse") {
+        actor.addElement(formLike(document.body, [el]));
+      }
+      const prev = registered;
+      calls.length = 0;
+      el.focus();
+      actor.handleEvent({type: "focusin", composedTarget: el});
+      await Promise.resolve();
+      assert.equal(watcher.field, el);
+      assert.equal(watcher.options.attributeFilter.includes("autocomplete"), true);
+      calls.length = 0;
+      if (scenario === "blur") {
+        el.blur();
+        actor.handleEvent({type: "focusout", composedTarget: el});
+        assert.equal(watcher, null);
+        assert.deepEqual(calls, ["Focus"]);
+        continue;
+      }
+      el.autocomplete = "one-time-code";
+      watcher.callback();
+      assert.deepEqual(calls, ["Add", "Focus"], scenario);
+      assert.equal(registered.attributes.autocomplete, "one-time-code");
+      if (scenario === "reuse") assert.notEqual(registered.uuid, prev.uuid);
+      watcher.callback();
+      assert.deepEqual(calls, ["Add", "Focus"], "no duplicate registration");
+      if (scenario === "readonly") el.readOnly = true;
+      if (scenario === "disabled") el.disabled = true;
+      if (scenario === "detach") el.remove();
+      if (scenario === "change-role") el.autocomplete = "tel";
+      if (scenario === "move") el.ownerDocument = {};
+      respond("synthetic");
+      await Promise.resolve();
+      assert.equal(el.value, ["reuse", "late"].includes(scenario) ? "synthetic" : "", scenario);
+      actor.handleEvent({type: "pagehide", target: document});
+      assert.equal(watcher, null);
+      assert.equal(calls.at(-1), "Clear");
+    }
+  }
+  console.log("24 PWA cases passed across standalone, minimal-ui and fullscreen");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

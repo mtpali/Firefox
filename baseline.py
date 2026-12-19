@@ -108,7 +108,7 @@ def build(tree, black=False, second=False, release=False):
     for apk in apks:
         if black:
             from verify_black import inspect
-            inspect(apk, second, version=13)
+            inspect(apk, second, version=14)
         verify_arm64(apk)
         subprocess.run([tools / 'apksigner', 'verify', apk], check=True)
         info = subprocess.check_output([tools / 'aapt2', 'dump', 'badging', apk], text=True)
